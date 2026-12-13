@@ -94,7 +94,7 @@ if scenario switch-jumptable; then
     [ $good = 1 ] && ok
 fi
 
-for t in magic hang signals file persist persist_stdin; do
+for t in magic hang signals file persist persist_stdin unlink; do
     build "$W/$t" rn2-cc -O2 -g "$SRC/$t.c" || true
 done
 build "$W/sw" rn2-cc -O2 "$SRC/switch.c" || true
@@ -125,6 +125,70 @@ if scenario clang; then
     else
         skipped "clang not installed"
     fi
+fi
+
+if scenario as-recursion; then
+    # rn2's libdir on PATH makes "as" resolve to rn2-as itself.
+    LOG=$W/asrec.log
+    echo 'int f(void) { return 1; }' >"$W/asrec.c"
+    (ulimit -u 2000 2>/dev/null; PATH=$BUILD/lib/rn2:$PATH timeout 60 rn2-cc -c "$W/asrec.c" -o "$W/asrec.o") >"$LOG" 2>&1
+    grep -q "recursion detected" "$LOG" && ok || bad "rn2-as did not stop its own recursion"
+fi
+
+if scenario cc-stdin; then
+    LOG=$W/ccstdin.log
+    if printf 'int main(void) { volatile int x = 0; if (x) return 1; return 0; }\n' |
+        RN2_VERBOSE=1 rn2-cc -x c - -o "$W/ccstdin" >"$LOG" 2>&1 && "$W/ccstdin" &&
+        grep -q '\[rn2-as\] [1-9][0-9]* edge probes' "$LOG"; then ok; else
+        bad "source from stdin not built or not instrumented"
+    fi
+fi
+
+if scenario cc-lto; then
+    LOG=$W/cclto.log
+    if RN2_VERBOSE=1 rn2-cc -O2 -flto "$SRC/magic.c" -o "$W/lto" >"$LOG" 2>&1 &&
+        grep -q '\[rn2-as\] [1-9][0-9]* edge probes' "$LOG"; then ok; else
+        bad "-flto build not instrumented"
+    fi
+fi
+
+if scenario cc-shared; then
+    LOG=$W/shlib.log
+    d=$W/shlib
+    mkdir -p "$d"
+    if rn2-cc -O1 -shared -fPIC -Wl,-z,defs "$SRC/shlib/lib.c" -o "$d/libt.so" >"$LOG" 2>&1 &&
+        rn2-cc -O1 "$SRC/shlib/main.c" -L"$d" -lt -Wl,-rpath,"$d" -o "$d/prog" >>"$LOG" 2>&1 &&
+        gcc -O1 "$SRC/shlib/main.c" -L"$d" -lt -Wl,-rpath,"$d" -o "$d/plain" >>"$LOG" 2>&1; then
+        printf AB >"$d/ab"
+        printf xx >"$d/xx"
+        rn2-showmap -q -i "$d/ab" -o "$d/m-ab" -- "$d/prog" >>"$LOG" 2>&1
+        rn2-showmap -q -i "$d/xx" -o "$d/m-xx" -- "$d/prog" >>"$LOG" 2>&1
+        if ! echo AB | "$d/plain" >>"$LOG" 2>&1; then bad "an uninstrumented program cannot load the library"
+        elif [ ! -s "$d/m-ab" ] || cmp -s "$d/m-ab" "$d/m-xx"; then bad "library edges missing from the map"
+        else ok; fi
+    else
+        bad "shared library build failed"
+    fi
+fi
+
+if scenario harness-macros; then
+    LOG=$W/args.log
+    : >"$LOG"
+    good=1
+    compilers="rn2-cc gcc"
+    command -v clang >/dev/null && compilers="$compilers rn2-cc:clang clang"
+    for c in $compilers; do
+        cc=${c%%:*}
+        under=
+        [ "$c" != "$cc" ] && under=${c#*:}
+        RN2_CC=$under $cc -O2 -Wall -Wextra -Werror -Wpedantic -I"$ROOT/include/rn2" \
+            "$SRC/fuzz_args.c" -o "$W/args" >>"$LOG" 2>&1 || { good=0; bad "$c: build failed"; break; }
+        RN2_CC=$under $cc -O2 -Wall -Wextra -Werror -Wpedantic -I"$ROOT/include/rn2" \
+            -c "$SRC/persist.c" -o "$W/args-persist.o" >>"$LOG" 2>&1 || { good=0; bad "$c: RN2_LOOP is not -Wpedantic clean"; break; }
+        out=$(printf hello | "$W/args")
+        [ "$out" = "1 5 5" ] || { good=0; bad "$c: printed '$out', expected '1 5 5'"; break; }
+    done
+    [ $good = 1 ] && ok
 fi
 
 if scenario showmap-deterministic; then
@@ -165,6 +229,19 @@ if scenario signals; then
     fi
 fi
 
+if scenario empty-seed; then
+    mkdir -p "$W/in-empty"
+    : >"$W/in-empty/empty"
+    fuzz empty 3 -i "$W/in-empty" -- "$W/sw"
+    if [ $RC -ne 0 ]; then bad "rn2 exit $RC with an empty seed"
+    elif [ "$(queue)" -lt 2 ]; then bad "no progress from an empty seed"
+    else
+        seeds "$W/in-tiny" '' 1 12
+        fuzz tiny 3 -D -i "$W/in-tiny" -- "$W/sw"
+        [ $RC -eq 0 ] && ok || bad "rn2 -D exit $RC with 0-2 byte seeds"
+    fi
+fi
+
 if scenario crash-exitcode; then
     seeds "$W/in-exit" x E
     fuzz exitcode 2 -e 77 -i "$W/in-exit" -- "$W/signals"
@@ -175,6 +252,12 @@ if scenario file-input; then
     seeds "$W/in-file" AA
     fuzz file 120 -X -i "$W/in-file" -- "$W/file" @@
     has_sig 06 && ok || bad "crash not found through @@"
+fi
+
+if scenario file-input-unlink; then
+    seeds "$W/in-unl" a
+    fuzz unl 60 -X -i "$W/in-unl" -- "$W/unlink" @@
+    has_sig 06 && ok || bad "crash lost after the target deleted its input file"
 fi
 
 if scenario persistent-shm; then
@@ -237,6 +320,16 @@ if scenario parallel; then
     else ok; fi
 fi
 
+if scenario parallel-exit-on-crash; then
+    seeds "$W/in-pX" x
+    started=$(date +%s)
+    fuzz parX 100 -j 2 -X -i "$W/in-pX" -- "$W/signals"
+    took=$(($(date +%s) - started))
+    if [ $RC -ne 0 ]; then bad "rn2 -j -X exit $RC"
+    elif [ $took -ge 90 ]; then bad "workers kept running after a crash (${took}s)"
+    else ok; fi
+fi
+
 if scenario tmin; then
     printf 'RN2!AAAAAAAAAAAAAAAAAAAAAAAAAA' >"$W/tmin.in"
     LOG=$W/tmin.log
@@ -286,9 +379,9 @@ for kind in dyn pie static; do
     fi
     if scenario "binary-$kind-signals"; then
         if [ -x "$W/b-signals-$kind" ]; then
-            seeds "$W/in-bsig" x F I A
+            seeds "$W/in-bsig" x F I B A
             fuzz "bsig-$kind" 2 -B -i "$W/in-bsig" -- "$W/b-signals-$kind"
-            if has_sig 08 && has_sig 04 && has_sig 06; then ok; else
+            if has_sig 08 && has_sig 04 && has_sig 07 && has_sig 06; then ok; else
                 bad "missing signals: $(ls "$OUT/main/crashes" 2>/dev/null | tr '\n' ' ')"
             fi
         else
@@ -296,6 +389,73 @@ for kind in dyn pie static; do
         fi
     fi
 done
+
+gcc -O1 "$SRC/int3.c" -o "$W/b-int3" 2>>"$W/b-build.log" || true
+gcc -O0 -pthread "$SRC/threads.c" -o "$W/b-threads" 2>>"$W/b-build.log" || true
+gcc -O1 "$SRC/slow.c" -o "$W/b-slow" 2>>"$W/b-build.log" || true
+
+if scenario binary-own-int3 && [ -x "$W/b-int3" ]; then
+    printf T >"$W/int3.in"
+    LOG=$W/int3.log
+    timeout 60 rn2-showmap -B -t 2000 -i "$W/int3.in" -o "$W/int3.map" -- "$W/b-int3" >"$LOG" 2>&1
+    grep -q CRASH "$LOG" && ok || bad "the target's own int3 was not reported as a crash"
+fi
+
+if scenario binary-threads && [ -x "$W/b-threads" ]; then
+    printf x >"$W/thr.in"
+    LOG=$W/threads.log
+    : >"$LOG"
+    n=0
+    for i in $(seq 30); do
+        rn2-showmap -B -i "$W/thr.in" -o "$W/thr.map" -- "$W/b-threads" >>"$LOG" 2>&1 || n=$((n + 1))
+    done
+    [ $n -eq 0 ] && ok || bad "$n/30 runs reported a crash"
+fi
+
+if scenario binary-slow-input && [ -x "$W/b-slow" ]; then
+    seeds "$W/in-slow" a
+    fuzz slow 15 -B -t 30 -i "$W/in-slow" -- "$W/b-slow"
+    got=0
+    for q in "$OUT"/main/queue/id_*; do
+        [ "$(head -c 1 "$q")" = S ] && got=1
+    done
+    [ $RC -eq 0 ] && [ $got = 1 ] && ok || bad "slow input with new blocks was dropped (rc $RC)"
+fi
+
+if scenario binary-malformed-elf && [ -x "$W/b-switch-dyn" ]; then
+    LOG=$W/badelf.log
+    : >"$LOG"
+    good=1
+    printf a >"$W/badelf.in"
+    cp "$W/b-switch-dyn" "$W/bad-phoff"
+    printf '\x00\xff\xff\xff\xff\xff\xff\xff' | dd of="$W/bad-phoff" bs=1 seek=32 conv=notrunc 2>/dev/null
+    rn2-showmap -B -q -i "$W/badelf.in" -o "$W/badelf.map" -- "$W/bad-phoff" >>"$LOG" 2>&1
+    [ $? -ge 128 ] && good=0
+    grep -q "truncated program header" "$LOG" || good=0
+    if command -v python3 >/dev/null; then
+        cp "$W/b-switch-dyn" "$W/bad-shname"
+        python3 - "$W/bad-shname" <<'PY'
+import struct, sys
+d = bytearray(open(sys.argv[1], 'rb').read())
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shnum, = struct.unpack_from('<H', d, 0x3c)
+for i in range(shnum):  # every PROGBITS section name points far outside
+    o = shoff + i * 64
+    if struct.unpack_from('<I', d, o + 4)[0] == 1:
+        struct.pack_into('<I', d, o, 0x7ffffff0)
+phoff, = struct.unpack_from('<Q', d, 0x20)
+phnum, = struct.unpack_from('<H', d, 0x38)
+for i in range(phnum):  # hide PT_GNU_EH_FRAME: take the section path
+    o = phoff + i * 56
+    if struct.unpack_from('<I', d, o)[0] == 0x6474e550:
+        struct.pack_into('<I', d, o, 0x6474e650)
+open(sys.argv[1], 'wb').write(d)
+PY
+        rn2-showmap -B -q -i "$W/badelf.in" -o "$W/badelf.map" -- "$W/bad-shname" >>"$LOG" 2>&1
+        [ $? -ge 128 ] && good=0
+    fi
+    [ $good = 1 ] && ok || bad "rn2 crashed on a malformed ELF"
+fi
 
 if scenario binary-hang && [ -x "$W/b-hang-dyn" ]; then
     seeds "$W/in-bh" a
