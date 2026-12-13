@@ -152,13 +152,19 @@ int rn2_cfg_build(const rn2_elf_t *e, rn2_blocks_t *out) {
         blocks.n = w;
     }
 
-    out->addr = blocks.v;
-    out->n = blocks.n;
+    /* A block that starts with the target's own int3 cannot carry a trap:
+     * restoring the "original" byte would plant the same int3 again. */
     out->orig = rn2_alloc(blocks.n ? blocks.n : 1);
+    uint32_t w = 0;
     for (uint32_t i = 0; i < blocks.n; i++) {
         const uint8_t *p = rn2_elf_ptr(e, blocks.v[i], NULL);
-        out->orig[i] = p ? *p : 0;
+        if (!p || *p == 0xCC)
+            continue;
+        blocks.v[w] = blocks.v[i];
+        out->orig[w++] = *p;
     }
+    out->addr = blocks.v;
+    out->n = w;
 
     out->text_lo = UINT64_MAX;
     out->text_hi = 0;

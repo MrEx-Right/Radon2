@@ -70,6 +70,9 @@ void rn2_inject_blob(pid_t pid, const char *blob_path) {
     ptr(PTRACE_SINGLESTEP, pid, NULL, NULL, "SINGLESTEP");
     if (waitpid(pid, &status, 0) < 0 || !WIFSTOPPED(status))
         rn2_die("static target died while mapping the runtime");
+    if (WSTOPSIG(status) != SIGTRAP) /* the syscall never ran: rax is still 9 */
+        rn2_die("static target stopped by signal %d while mapping the runtime",
+                WSTOPSIG(status));
     ptr(PTRACE_GETREGS, pid, NULL, &regs, "GETREGS");
     uint64_t base = regs.rax;
     if (base > (uint64_t)-4096)

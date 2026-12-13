@@ -11,6 +11,11 @@
 
 #include "core/util/util.h"
 
+/* [off, off+len) lies inside the file; written so it cannot overflow. */
+static int in_file(const rn2_elf_t *e, uint64_t off, uint64_t len) {
+    return off <= e->size && len <= e->size - off;
+}
+
 int rn2_elf_open(rn2_elf_t *e, const char *path, char *err, size_t errcap) {
     memset(e, 0, sizeof(*e));
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -46,7 +51,7 @@ int rn2_elf_open(rn2_elf_t *e, const char *path, char *err, size_t errcap) {
         snprintf(err, errcap, "%s is not an executable", path);
         goto fail;
     }
-    if (h->e_phoff + (uint64_t)h->e_phnum * sizeof(Elf64_Phdr) > e->size) {
+    if (!in_file(e, h->e_phoff, (uint64_t)h->e_phnum * sizeof(Elf64_Phdr))) {
         snprintf(err, errcap, "%s has a truncated program header table", path);
         goto fail;
     }
@@ -61,11 +66,14 @@ int rn2_elf_open(rn2_elf_t *e, const char *path, char *err, size_t errcap) {
         else if (ph[i].p_type == PT_GNU_EH_FRAME)
             e->eh_hdr_vaddr = ph[i].p_vaddr;
         else if (ph[i].p_type == PT_LOAD && e->nseg < (int)RN2_ARRAY_LEN(e->seg)) {
+            if (ph[i].p_vaddr + ph[i].p_memsz < ph[i].p_vaddr)
+                continue; /* wraps around the address space: corrupt */
             rn2_seg_t *s = &e->seg[e->nseg++];
             s->vaddr = ph[i].p_vaddr;
             s->memsz = ph[i].p_memsz;
             s->offset = ph[i].p_offset;
             s->filesz = RN2_MIN(ph[i].p_filesz, e->size > ph[i].p_offset ? e->size - ph[i].p_offset : 0);
+            s->filesz = RN2_MIN(s->filesz, s->memsz);
             s->exec = (ph[i].p_flags & PF_X) != 0;
         }
     }
@@ -127,7 +135,7 @@ static uint64_t cur_va(const struct cursor *c, const uint8_t *p) {
 }
 
 static int rd(const uint8_t **p, const uint8_t *end, void *out, size_t n) {
-    if ((size_t)(end - *p) < n)
+    if (*p > end || (size_t)(end - *p) < n)
         return 0;
     memcpy(out, *p, n);
     *p += n;
@@ -203,25 +211,35 @@ static int cie_fde_enc(struct cursor *c, const uint8_t *cie, uint8_t *fde_enc) {
     uint32_t len32, id;
     if (!rd(&p, end, &len32, 4) || len32 == 0xffffffffu)
         return 0;
+    if (len32 > (size_t)(end - p))
+        return 0;
     const uint8_t *rec_end = p + len32;
-    if (rec_end > end || !rd(&p, rec_end, &id, 4) || id != 0)
+    if (!rd(&p, rec_end, &id, 4) || id != 0)
         return 0;
     uint8_t version;
     if (!rd(&p, rec_end, &version, 1))
         return 0;
     const char *aug = (const char *)p;
     size_t alen = strnlen(aug, (size_t)(rec_end - p));
+    if (alen == (size_t)(rec_end - p))
+        return 0; /* augmentation string not terminated inside the record */
     p += alen + 1;
-    if (strstr(aug, "eh"))
+    if (strstr(aug, "eh")) {
+        if (rec_end - p < 8)
+            return 0;
         p += 8;
+    }
     uint64_t u;
     int64_t s;
+    uint8_t ra;
     if (!uleb(&p, rec_end, &u) || !sleb(&p, rec_end, &s))
         return 0;
-    if (version == 1)
-        p++;
-    else if (!uleb(&p, rec_end, &u))
+    if (version == 1) {
+        if (!rd(&p, rec_end, &ra, 1))
+            return 0;
+    } else if (!uleb(&p, rec_end, &u)) {
         return 0;
+    }
     *fde_enc = 0x00; /* absptr default */
     if (aug[0] != 'z')
         return 1;
@@ -239,7 +257,9 @@ static int cie_fde_enc(struct cursor *c, const uint8_t *cie, uint8_t *fde_enc) {
             if (!rd_enc(&p, rec_end, penc & 0x7f, cur_va(c, p), 0, &dummy))
                 return 0;
         } else if (*a == 'L') {
-            p++;
+            uint8_t lenc;
+            if (!rd(&p, rec_end, &lenc, 1))
+                return 0;
         } else if (*a != 'S' && *a != 'B' && *a != 'G') {
             return 1; /* unknown augmentation: keep what we have */
         }
@@ -271,15 +291,15 @@ static void eh_frame_funcs(const rn2_elf_t *e, uint64_t eh_frame_va, rn2_func_t 
             break; /* terminator */
         if (len32 == 0xffffffffu)
             break; /* 64-bit DWARF: not produced by x86-64 toolchains */
-        const uint8_t *rec_end = p + 4 + len32;
-        if (rec_end > c.end)
+        if (len32 > (size_t)(c.end - p) - 4)
             break;
+        const uint8_t *rec_end = p + 4 + len32;
         uint32_t cie_off;
         memcpy(&cie_off, p + 4, 4);
-        if (cie_off != 0) { /* FDE */
+        if (cie_off != 0 && cie_off <= (size_t)(p + 4 - c.p)) { /* FDE */
             const uint8_t *cie = p + 4 - cie_off;
             uint8_t enc;
-            if (cie >= c.p && cie < c.end && cie_fde_enc(&c, cie, &enc)) {
+            if (cie_fde_enc(&c, cie, &enc)) {
                 const uint8_t *q = p + 8;
                 uint64_t begin, range;
                 if (rd_enc(&q, rec_end, enc, cur_va(&c, q), 0, &begin) &&
@@ -300,6 +320,14 @@ static int cmp_func(const void *a, const void *b) {
     return x->size < y->size ? 1 : x->size > y->size ? -1 : 0;
 }
 
+/* Section name at offset off of string table strtab equals want. */
+static int name_is(const rn2_elf_t *e, const Elf64_Shdr *strtab, uint64_t off, const char *want) {
+    size_t n = strlen(want) + 1; /* compare the terminator too */
+    if (off >= strtab->sh_size || strtab->sh_size - off < n)
+        return 0;
+    return !memcmp(e->data + strtab->sh_offset + off, want, n);
+}
+
 int rn2_elf_functions(const rn2_elf_t *e, rn2_func_t **out, uint32_t *nout) {
     rn2_func_t *v = NULL;
     uint32_t n = 0, cap = 0;
@@ -318,21 +346,21 @@ int rn2_elf_functions(const rn2_elf_t *e, rn2_func_t **out, uint32_t *nout) {
     /* Section headers: .eh_frame (if no hdr) and symbol tables. */
     const Elf64_Ehdr *h = (const Elf64_Ehdr *)e->data;
     if (h->e_shoff && h->e_shentsize == sizeof(Elf64_Shdr) &&
-        h->e_shoff + (uint64_t)h->e_shnum * sizeof(Elf64_Shdr) <= e->size) {
+        in_file(e, h->e_shoff, (uint64_t)h->e_shnum * sizeof(Elf64_Shdr))) {
         const Elf64_Shdr *sh = (const Elf64_Shdr *)(e->data + h->e_shoff);
-        const char *shstr = NULL;
-        if (h->e_shstrndx < h->e_shnum && sh[h->e_shstrndx].sh_offset < e->size)
-            shstr = (const char *)e->data + sh[h->e_shstrndx].sh_offset;
+        const Elf64_Shdr *shstr = NULL;
+        if (h->e_shstrndx < h->e_shnum &&
+            in_file(e, sh[h->e_shstrndx].sh_offset, sh[h->e_shstrndx].sh_size))
+            shstr = &sh[h->e_shstrndx];
         for (int i = 0; i < h->e_shnum; i++) {
             if (!e->eh_hdr_vaddr && shstr && sh[i].sh_type == SHT_PROGBITS &&
-                !strcmp(shstr + sh[i].sh_name, ".eh_frame"))
+                name_is(e, shstr, sh[i].sh_name, ".eh_frame"))
                 eh_frame_funcs(e, sh[i].sh_addr, &v, &n, &cap);
             if (sh[i].sh_type != SHT_SYMTAB && sh[i].sh_type != SHT_DYNSYM)
                 continue;
             if (sh[i].sh_link >= h->e_shnum)
                 continue;
-            const Elf64_Shdr *strs = &sh[sh[i].sh_link];
-            if (sh[i].sh_offset + sh[i].sh_size > e->size || strs->sh_offset > e->size)
+            if (!in_file(e, sh[i].sh_offset, sh[i].sh_size))
                 continue;
             const Elf64_Sym *sym = (const Elf64_Sym *)(e->data + sh[i].sh_offset);
             size_t cnt = sh[i].sh_size / sizeof(Elf64_Sym);

@@ -108,7 +108,7 @@ static int64_t rel_at(const uint8_t *c, size_t end, int bytes) {
 int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
     rn2_x86_insn_t ins = {0, RN2_X86_NORMAL, 0};
     size_t i = 0;
-    int opsize = 0, adsize = 0, rexw = 0, rexb = 0, last_rex = 0, rex2 = 0, m0 = 0;
+    int opsize = 0, adsize = 0, repne = 0, rexw = 0, rexb = 0, last_rex = 0, rex2 = 0, m0 = 0;
 
     if (avail > 15)
         avail = 15;
@@ -124,6 +124,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
                 opsize = 1;
             else if (b == 0x67)
                 adsize = 1;
+            else if (b == 0xf2)
+                repne = 1;
             rexw = rexb = last_rex = 0;
             i++;
         } else if ((b & 0xf0) == 0x40) {
@@ -222,6 +224,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
                     return 0;
                 if (g & I8)
                     imm = 1;
+                if (op2b == 0x78 && (opsize || repne))
+                    imm = 2; /* AMD SSE4a extrq / insertq: ib, ib (plain 0F 78 is vmread) */
             }
         }
     } else if (op == 0xc4 || op == 0xc5) { /* VEX */
@@ -251,6 +255,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
         if (i + 3 > avail)
             return 0;
         int map = c[i] & 7;
+        if (map == 0)
+            return 0; /* reserved */
         i += 3;
         if (i >= avail)
             return 0;

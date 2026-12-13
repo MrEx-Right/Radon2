@@ -48,12 +48,25 @@ static void set_default(int sig) {
     rt_sigaction(sig, &sa, 0);
 }
 
+/* siginfo_t.si_code: > 0 for faults the kernel raised itself (int3 gives
+ * SI_KERNEL), <= 0 for signals sent with kill / tgkill / sigqueue. */
+static int si_code(const void *info) { return ((const int *)info)[2]; }
+
+#define SI_KERNEL 0x80
+
 static void on_trap(int sig, void *info, void *ucv) {
-    (void)info;
     uint64_t *rip = (uint64_t *)((char *)ucv + UC_RIP_OFF);
     uint64_t at = *rip - 1;
     long id = find_block(at - bias);
-    if (id < 0 || *(volatile uint8_t *)at != 0xCC) {
+    uint8_t now = *(volatile uint8_t *)at;
+    if (id >= 0 && now != 0xCC && now == orig[id] && orig[id] != 0xCC &&
+        si_code(info) == SI_KERNEL) {
+        /* Two threads hit the same fresh trap; the other one already put the
+         * original byte back. Just run the real instruction. */
+        *rip = at;
+        return;
+    }
+    if (id < 0 || now != 0xCC || orig[id] == 0xCC) {
         /* Not one of ours: let the target die of its own int3. */
         set_default(sig);
         rt_kill(rt_getpid(), sig);
@@ -68,11 +81,13 @@ static void on_trap(int sig, void *info, void *ucv) {
 }
 
 static void on_crash(int sig, void *info, void *ucv) {
-    (void)info;
     hdr->crash_addr = *(uint64_t *)((char *)ucv + UC_RIP_OFF);
     hdr->crash_sig = (uint32_t)sig;
-    set_default(sig); /* returning re-executes the fault with default action */
-    if (sig == 6)
+    set_default(sig);
+    /* A hardware fault re-executes on return and now kills with the default
+     * action. A signal that was sent (raise, kill, abort) does not come
+     * back by itself: send it again. */
+    if (sig == 6 || si_code(info) <= 0)
         rt_kill(rt_getpid(), sig);
 }
 
@@ -98,8 +113,8 @@ HIDDEN void __rn2_trap_before_fork(void) {
     if (n > nblocks)
         n = nblocks;
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t id = found[i];
-        if (!done[id]) {
+        uint32_t id = found[i]; /* shared memory: the child may have scribbled on it */
+        if (id < nblocks && !done[id]) {
             *(volatile uint8_t *)(addrs[id] + bias) = orig[id];
             done[id] = 1;
         }
