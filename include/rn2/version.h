@@ -1,7 +1,7 @@
 #ifndef RN2_VERSION_H
 #define RN2_VERSION_H
 
-#define RN2_VERSION_BASE "2.0.0"
+#define RN2_VERSION_BASE "2.0.1"
 
 /* RN2_BUILD_SUFFIX is injected by the Makefile ("-dev+<hash>" for
  * development builds, empty for release builds). */
