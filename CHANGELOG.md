@@ -3,6 +3,51 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+### Fixed
+
+**Binary mode (`-B`)**
+- Signals the target sends itself (`raise(SIGSEGV)`, `raise(SIGBUS)`,
+  `kill`) are reported as crashes instead of being swallowed.
+- Threads that hit the same fresh breakpoint at once no longer produce a false
+  `SIGTRAP` crash.
+- A block that starts with the target's own `int3` is no longer trapped: the
+  target dies of its `SIGTRAP` instead of looping until the timeout.
+- A slow input that reaches new blocks is queued instead of dropped, so those
+  blocks are not lost for the rest of the campaign.
+- A malformed ELF (overflowing header offsets, bad section names, broken
+  `.eh_frame` records) is rejected instead of crashing `rn2`.
+- The decoder gets AMD SSE4a `extrq`/`insertq` right and rejects EVEX map 0.
+
+**Engine**
+- An empty seed no longer makes `rn2` spin forever at 100% CPU (and ignore
+  `-V`); empty and 1–3 byte inputs are fuzzed normally, also with `-D`.
+- A fork server that keeps dying stops the run with a clear error instead of
+  being restarted forever.
+- `@@`: a target that deletes, renames or appends to its input file no longer
+  makes later runs read stale or missing data.
+- `-j N -X` stops every worker once one finds a crash.
+- Sync no longer skips peer inputs forever when a session stops mid-import.
+
+**Toolchain and runtime**
+- `rn2-cc -x c -` links (`rn2-rt.o` was being compiled as C), and sources read
+  from stdin or built with `-flto` are instrumented.
+- Shared libraries link with `-Wl,-z,defs`, load in programs built without
+  `rn2-cc`, and report coverage when `dlopen`ed by an instrumented program.
+- `rn2-cc` no longer adds the runtime to `ld -r` links and knows more options
+  that take a value (`-target`, `-isysroot`, `-Xclang`...).
+- `rn2-as` really stops when it would run itself (rn2's libdir on `PATH`).
+- `<rn2.h>`: `RN2_FUZZ_BUF` and `RN2_FUZZ_LEN` work in any order and any
+  number of times per iteration. `RN2_LOOP` / `RN2_INIT` build cleanly with
+  `-Wpedantic`, with clang's `-Wall -Werror`, and (without `rn2-cc`) with
+  `-O2 -D_FORTIFY_SOURCE`.
+- The runtime finds its environment under musl, retries interrupted system
+  calls in the fork server, and no longer leaks a `/dev/null` descriptor into
+  the target.
+- Tools use a unique temporary file, `rn2-showmap` skips subdirectories, `-e`
+  is checked to be 1–255 everywhere, and `rn2-tmin` names the exit code it
+  keeps.
+
 ## [2.0.0] - 2026-12-10
 ### ☢️ Radon 2: rewritten in C and x86-64 assembly
 
