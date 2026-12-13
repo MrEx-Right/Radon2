@@ -271,7 +271,7 @@ static void save_crash_file(rn2_t *f, const uint8_t *buf, uint32_t len, const ch
 
 static void dry_run(rn2_t *f) {
     uint32_t good = 0;
-    uint64_t max_us = 0;
+    uint64_t max_us = 0, sum_us = 0;
     uint32_t saved_timeout = f->timeout_ms;
     f->timeout_ms = f->timeout_given ? f->timeout_ms : RN2_DRY_TIMEOUT_MS;
     f->stage = "dry run";
@@ -291,6 +291,7 @@ static void dry_run(rn2_t *f) {
         case RN2_FAULT_NONE:
             rn2_update_bitmap_score(f, e);
             good++;
+            sum_us += e->exec_us;
             if (e->exec_us > max_us)
                 max_us = e->exec_us;
             break;
@@ -319,8 +320,14 @@ static void dry_run(rn2_t *f) {
     if (f->timeout_given) {
         f->timeout_ms = saved_timeout;
     } else {
-        uint64_t ms = max_us * 5 / 1000 + 1;
-        ms = (ms + 4) / 5 * 5;
+        /* 5x the average seed (2-3x for slow targets), but at least the
+         * slowest seed, rounded up to 20 ms: one slow seed no longer
+         * stretches every timeout of the campaign. Same rule as AFL++. */
+        uint64_t avg_us = sum_us / good;
+        uint64_t ms = avg_us * (avg_us > 50000 ? 2 : avg_us > 10000 ? 3 : 5) / 1000;
+        if (ms < (max_us + 999) / 1000)
+            ms = (max_us + 999) / 1000;
+        ms = (ms + RN2_TIMEOUT_MIN_MS - 1) / RN2_TIMEOUT_MIN_MS * RN2_TIMEOUT_MIN_MS;
         if (ms < RN2_TIMEOUT_MIN_MS)
             ms = RN2_TIMEOUT_MIN_MS;
         if (ms > RN2_TIMEOUT_MAX_MS)

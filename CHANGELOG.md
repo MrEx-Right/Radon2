@@ -48,6 +48,12 @@ All notable changes to **Radon** are documented here. Radon 2 follows
   is checked to be 1–255 everywhere, and `rn2-tmin` names the exit code it
   keeps.
 
+### Changed
+- The automatic timeout is 5× the average seed (2–3× for slow targets), at
+  least the slowest seed, rounded up to 20 ms, instead of 5× the slowest
+  seed. One slow seed no longer stretches every timeout: on a loop-heavy
+  target this is 7–13% more executions per second.
+
 ## [2.0.0] - 2026-12-10
 ### ☢️ Radon 2: rewritten in C and x86-64 assembly
 
