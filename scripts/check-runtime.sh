@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 # Radon 2 — guard rails for the target-side runtime.
 #
-#   rt <obj>          source-mode runtime may only import libc's fork (weak)
+#   rt <obj>          source-mode runtime may only import libc's fork and
+#                     environ (both weak)
 #   preload <so>      preload library must not need any library at all
 #   blob-objs <o...>  injection blob objects must be strictly PC-relative
 set -euo pipefail
 mode=$1
 shift
-fail() { echo "check-runtime: $*" >&2; exit 1; }
+fail() { printf 'check-runtime: %b\n' "$*" >&2; exit 1; }
 
 case "$mode" in
 rt)
-    undef=$(nm -u "$1" | awk '{print $2}' | grep -v -x -e fork -e _GLOBAL_OFFSET_TABLE_ || true)
+    undef=$(nm -u "$1" | awk '{print $2}' | grep -v -x -e fork -e environ -e _GLOBAL_OFFSET_TABLE_ || true)
     [ -z "$undef" ] || fail "$1 imports unexpected symbols: $undef"
     ;;
 preload)
     readelf -d "$1" | grep -q NEEDED && fail "$1 must not depend on shared libraries"
-    undef=$(nm -D --undefined-only "$1" | awk '{print $2}' | grep -v -x -e fork || true)
+    undef=$(nm -D --undefined-only "$1" | awk '{print $2}' | grep -v -x -e fork -e environ || true)
     [ -z "$undef" ] || fail "$1 imports unexpected symbols: $undef"
     ;;
 blob-objs)

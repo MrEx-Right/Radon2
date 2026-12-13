@@ -14,11 +14,28 @@
 #include "rn2/protocol.h"
 #include "sys.h"
 
+/* The target may have installed handlers without SA_RESTART before a
+ * deferred fork server starts (SIGCHLD from our own children, timers...):
+ * every blocking call retries on EINTR. */
+#define RT_EINTR (-4)
+
 static int read_u32(uint32_t *v) {
-    return rt_read(RN2_FS_CTL_FD, v, 4) == 4;
+    long r;
+    while ((r = rt_read(RN2_FS_CTL_FD, v, 4)) == RT_EINTR)
+        ;
+    return r == 4;
 }
 static int write_u32(uint32_t v) {
-    return rt_write(RN2_FS_ST_FD, &v, 4) == 4;
+    long r;
+    while ((r = rt_write(RN2_FS_ST_FD, &v, 4)) == RT_EINTR)
+        ;
+    return r == 4;
+}
+static long wait_child(long pid, int *status, int options) {
+    long r;
+    while ((r = rt_wait4(pid, status, options)) == RT_EINTR)
+        ;
+    return r;
 }
 
 HIDDEN int __rn2_forkserver(uint16_t flags, uint32_t map_size,
@@ -50,7 +67,7 @@ HIDDEN int __rn2_forkserver(uint16_t flags, uint32_t map_size,
         if (child_stopped && was_killed) {
             int st;
             child_stopped = 0;
-            rt_wait4(child, &st, 0);
+            wait_child(child, &st, 0);
         }
 
         if (hooks && hooks->before_fork)
@@ -77,7 +94,7 @@ HIDDEN int __rn2_forkserver(uint16_t flags, uint32_t map_size,
             rt_exit(1);
 
         int status = 0;
-        if (rt_wait4(child, &status, persistent ? RT_WUNTRACED : 0) < 0)
+        if (wait_child(child, &status, persistent ? RT_WUNTRACED : 0) < 0)
             rt_exit(1);
         if ((status & 0xff) == 0x7f) /* WIFSTOPPED */
             child_stopped = 1;

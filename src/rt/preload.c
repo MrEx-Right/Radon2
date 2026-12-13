@@ -13,11 +13,20 @@ static long libc_fork(void) { return fork(); }
 static volatile const char rn2_runtime_mark[] __attribute__((used)) =
     RN2_MARK_RUNTIME;
 
+/* glibc hands constructors (argc, argv, envp); musl calls them with no
+ * arguments. libc's environ is set before any constructor runs and, this
+ * early, still sits right before the aux vector that rt_auxv_get walks to. */
+extern char **environ __attribute__((weak));
+
 __attribute__((constructor(101))) static void rn2_preload_ctor(int argc,
                                                                char **argv,
                                                                char **envp) {
     (void)argc;
     (void)argv;
+    if (&environ && environ)
+        envp = environ;
+    else if (!envp)
+        return;
     const char *id = rt_getenv(envp, RN2_ENV_SHM);
     if (!id)
         return;

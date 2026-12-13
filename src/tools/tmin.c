@@ -86,7 +86,10 @@ int main(int argc, char **argv) {
     m.want_sig = m.r.t.last_signal;
     m.want_cksum = rn2_hash_map(m.r.t.map, m.r.t.map_size);
     if (m.crash_mode)
-        rn2_info("crash mode: keeping signal %d%s", m.want_sig, m.any_crash ? " (any crash)" : "");
+        if (m.want_sig)
+            rn2_info("crash mode: keeping signal %d%s", m.want_sig, m.any_crash ? " (any crash)" : "");
+        else
+            rn2_info("crash mode: keeping exit code %d", m.r.t.last_exit);
     else
         rn2_info("coverage mode: keeping checksum %08x", m.want_cksum);
     if (!m.crash_mode && !keeps(&m, buf, len))

@@ -8,7 +8,9 @@
  *   -B <libdir>/            the compiler runs our rn2-as as its assembler
  *   -fno-integrated-as      (clang only) force an external assembler
  *   -D__RN2_COMPILER=1 -I <incdir>   for <rn2.h> harness macros
- *   <libdir>/rn2-rt.o -Wl,-u,fork   when linking an executable
+ *   <libdir>/rn2-rt.o -Wl,-u,fork   when linking an executable, which also
+ *                           exports the runtime symbols (rn2-rt.dynlist)
+ *   <libdir>/rn2-rt-dso.o   when linking a shared library (weak fallbacks)
  */
 #include <errno.h>
 #include <limits.h>
@@ -49,6 +51,31 @@ static int has_arg(int argc, char **argv, const char *a) {
     return 0;
 }
 
+/* Driver options whose value is the next argument (not an input file). */
+static int takes_arg(const char *a) {
+    static const char *opts[] = {
+        "-o", "-x", "-MF", "-MT", "-MQ", "-include", "-imacros", "-isystem", "-idirafter",
+        "-iquote", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "-I", "-L",
+        "-l", "-D", "-U", "-u", "-z", "-T", "-B", "-Xlinker", "-Xassembler", "-Xpreprocessor",
+        "-Xclang", "-target", "-aux-info", "--param", NULL};
+    for (int i = 0; opts[i]; i++)
+        if (!strcmp(a, opts[i]))
+            return 1;
+    return 0;
+}
+
+/* -Wl,...,-r,... or -Wl,--relocatable */
+static int is_relocatable_wl(const char *a) {
+    if (strncmp(a, "-Wl,", 4) != 0)
+        return 0;
+    char buf[256];
+    snprintf(buf, sizeof(buf), "%s", a + 4);
+    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ","))
+        if (!strcmp(tok, "-r") || !strcmp(tok, "--relocatable") || !strcmp(tok, "-i"))
+            return 1;
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *base = strrchr(argv[0], '/');
     base = base ? base + 1 : argv[0];
@@ -77,11 +104,13 @@ int main(int argc, char **argv) {
 
     find_root(argv[0]);
     char libdir[PATH_MAX + 16], bflag[PATH_MAX + 32], incflag[PATH_MAX + 32],
-        rtobj[PATH_MAX + 32];
+        rtobj[PATH_MAX + 32], dsoobj[PATH_MAX + 32], dynlist[PATH_MAX + 64];
     snprintf(libdir, sizeof(libdir), "%s/lib/rn2", root);
     snprintf(bflag, sizeof(bflag), "-B%s/", libdir);
     snprintf(incflag, sizeof(incflag), "-I%s/include/rn2", root);
     snprintf(rtobj, sizeof(rtobj), "%s/rn2-rt.o", libdir);
+    snprintf(dsoobj, sizeof(dsoobj), "%s/rn2-rt-dso.o", libdir);
+    snprintf(dynlist, sizeof(dynlist), "-Wl,--dynamic-list=%s/rn2-rt.dynlist", libdir);
 
     if (access(rtobj, R_OK) != 0) {
         fprintf(stderr, "rn2-cc: runtime not found at %s (set RN2_PATH?)\n", rtobj);
@@ -89,7 +118,7 @@ int main(int argc, char **argv) {
     }
 
     /* Pure queries (-v, --version, -dumpmachine...) pass straight through. */
-    int inputs = 0, compile_only = 0, shared = 0;
+    int inputs = 0, compile_only = 0, shared = 0, partial = 0, is_static = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "-c") || !strcmp(a, "-S") || !strcmp(a, "-E") ||
@@ -97,15 +126,17 @@ int main(int argc, char **argv) {
             compile_only = 1;
         else if (!strcmp(a, "-shared"))
             shared = 1;
-        else if (!strcmp(a, "-o") || !strcmp(a, "-x") || !strcmp(a, "-MF") ||
-                 !strcmp(a, "-MT") || !strcmp(a, "-MQ") || !strcmp(a, "-include") ||
-                 !strcmp(a, "-isystem") || !strcmp(a, "-I") || !strcmp(a, "-L") ||
-                 !strcmp(a, "-D") || !strcmp(a, "-U") || !strcmp(a, "-Xlinker"))
+        else if (!strcmp(a, "-static"))
+            is_static = 1;
+        else if (!strcmp(a, "-r") || is_relocatable_wl(a))
+            partial = 1; /* ld -r: the final link adds the runtime once */
+        else if (takes_arg(a))
             i++;
         else if (a[0] != '-' || !strcmp(a, "-"))
             inputs++;
     }
-    int linking = inputs > 0 && !compile_only && !shared;
+    int linking = inputs > 0 && !compile_only && !partial && !shared;
+    int linking_dso = inputs > 0 && !compile_only && !partial && shared;
 
     char **nargv = calloc((size_t)argc + 16, sizeof(char *));
     if (!nargv)
@@ -124,9 +155,19 @@ int main(int argc, char **argv) {
             !has_arg(argc, argv, "-fomit-frame-pointer"))
             nargv[n++] = "-fno-omit-frame-pointer"; /* better crash triage */
     }
+    /* "-x none": a "-x c" given for stdin must not apply to our objects. */
     if (linking) {
+        nargv[n++] = "-x";
+        nargv[n++] = "none";
         nargv[n++] = rtobj;
         nargv[n++] = "-Wl,-u,fork";
+        if (!is_static)
+            nargv[n++] = dynlist;
+    }
+    if (linking_dso) {
+        nargv[n++] = "-x";
+        nargv[n++] = "none";
+        nargv[n++] = dsoobj;
     }
     nargv[n] = NULL;
 

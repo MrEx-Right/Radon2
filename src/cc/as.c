@@ -127,6 +127,12 @@ static void directive(struct st *s, const char *p) {
                     if (n > m && !strncmp(q + 1 + n - m, exts[i], m))
                         s->source_ok = 1;
                 }
+                /* Compiler output without a file name: stdin (gcc, clang)
+                 * and link-time optimisation partitions (gcc -flto). */
+                static const char *names[] = {"<stdin>", "-", "<artificial>"};
+                for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+                    if (n == strlen(names[i]) && !strncmp(q + 1, names[i], n))
+                        s->source_ok = 1;
                 char name[512];
                 snprintf(name, sizeof(name), "%.*s", (int)n, q + 1);
                 s->seed = fnv1a(s->seed, name);
@@ -364,7 +370,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (pid == 0) {
-        unsetenv("__RN2_AS_ACTIVE");
+        /* __RN2_AS_ACTIVE stays set: if real_as is this program again
+         * (libdir on PATH, RN2_AS pointing here), the copy refuses to run. */
         execvp(real_as, nargv);
         fprintf(stderr, "rn2-as: cannot run %s: %s\n", real_as, strerror(errno));
         _exit(127);

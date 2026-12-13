@@ -95,6 +95,10 @@ int main(int argc, char **argv) {
             if (de->d_name[0] == '.')
                 continue;
             char *src = rn2_fmt("%s/%s", in, de->d_name);
+            if (!rn2_is_file(src)) { /* subdirectories, sockets... */
+                free(src);
+                continue;
+            }
             char *dst = rn2_fmt("%s/%s", out, de->d_name);
             run_file(&r, src, dst, count_only);
             free(src);

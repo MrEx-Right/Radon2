@@ -7,11 +7,15 @@
  *   int main(void) {
  *       RN2_INIT();                     // optional: defer the fork server here
  *       while (RN2_LOOP(10000)) {       // persistent mode
- *           unsigned len = RN2_FUZZ_LEN; // read LEN before BUF
+ *           unsigned len = RN2_FUZZ_LEN;
  *           unsigned char *buf = RN2_FUZZ_BUF;
  *           target_function(buf, len);
  *       }
  *   }
+ *
+ * RN2_FUZZ_LEN and RN2_FUZZ_BUF may be used in any order and as often as
+ * needed within one iteration (target_function(RN2_FUZZ_BUF, RN2_FUZZ_LEN)
+ * is fine): the test case is fetched once per iteration.
  *
  * Built without rn2-cc the macros degrade gracefully: the loop runs once and
  * the test case is read from stdin, so the same harness works for triage.
@@ -33,16 +37,16 @@ extern unsigned char *__rn2_fuzz_ptr;
 #endif
 
 #define RN2_LOOP(n)                                                          \
-    ({                                                                       \
-        static volatile const char *__rn2_mark_p __attribute__((used));      \
-        __rn2_mark_p = "##RN2_PERSISTENT##";                                 \
+    __extension__({                                                          \
+        static volatile const char *__rn2_mark_p __attribute__((used)) =     \
+            "##RN2_PERSISTENT##";                                            \
         __rn2_persistent_loop(n);                                            \
     })
 
 #define RN2_INIT()                                                           \
     do {                                                                     \
-        static volatile const char *__rn2_mark_d __attribute__((used));      \
-        __rn2_mark_d = "##RN2_DEFER##";                                      \
+        static volatile const char *__rn2_mark_d __attribute__((used)) =     \
+            "##RN2_DEFER##";                                                 \
         __rn2_manual_init();                                                 \
     } while (0)
 
@@ -63,15 +67,19 @@ static inline int __rn2_once(void) {
 }
 static unsigned char __rn2_fallback_buf[1u << 20];
 static inline unsigned int __rn2_fallback_len(void) {
+    static int have;
+    static unsigned int len; /* stdin is consumed: later calls reuse it */
+    if (have)
+        return len;
     unsigned int n = 0;
-    for (;;) {
+    while (n < sizeof(__rn2_fallback_buf)) { /* bound visible to _FORTIFY_SOURCE */
         ssize_t r = read(0, __rn2_fallback_buf + n, sizeof(__rn2_fallback_buf) - n);
         if (r <= 0)
             break;
         n += (unsigned int)r;
-        if (n == sizeof(__rn2_fallback_buf))
-            break;
     }
+    have = 1;
+    len = n;
     return n;
 }
 

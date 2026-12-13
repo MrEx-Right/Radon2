@@ -14,7 +14,9 @@ static uint8_t dummy_map[RN2_MAP_SIZE];
 
 EXPORT uint8_t *__rn2_area_ptr = dummy_map;
 EXPORT __thread uint32_t __rn2_prev_loc;
-EXPORT unsigned char *__rn2_fuzz_ptr;
+static unsigned char alt_buf[RN2_MAX_INPUT];
+/* Valid before the first RN2_FUZZ_LEN, so RN2_FUZZ_BUF may come first. */
+EXPORT unsigned char *__rn2_fuzz_ptr = alt_buf;
 
 /* Marker rn2 looks for to confirm a target carries this runtime. */
 static volatile const char rn2_runtime_mark[] __attribute__((used)) =
@@ -25,7 +27,8 @@ static volatile const char rn2_runtime_mark[] __attribute__((used)) =
 extern int fork(void) __attribute__((weak));
 
 static uint8_t *tc_shm;
-static unsigned char alt_buf[RN2_MAX_INPUT];
+static unsigned int stdin_len; /* stdin test case of this iteration ... */
+static int stdin_have;         /* ... once read */
 static int persistent, deferred, fs_started, under_rn2;
 
 static long libc_fork(void) { return fork(); }
@@ -53,10 +56,18 @@ static void start_forkserver(void) {
         persistent = 0; /* nobody listening: behave like a plain build */
 }
 
+/* glibc hands constructors (argc, argv, envp); musl calls them with no
+ * arguments, so envp is garbage there. Prefer libc's environ when present. */
+extern char **environ __attribute__((weak));
+
 __attribute__((constructor(101))) static void rn2_ctor(int argc, char **argv,
                                                        char **envp) {
     (void)argc;
     (void)argv;
+    if (&environ && environ)
+        envp = environ;
+    else if (!envp)
+        return;
     const char *id = rt_getenv(envp, RN2_ENV_SHM);
     if (!id)
         return;
@@ -69,6 +80,8 @@ __attribute__((constructor(101))) static void rn2_ctor(int argc, char **argv,
     const char *tc = rt_getenv(envp, RN2_ENV_TC_SHM);
     if (tc)
         tc_shm = rt_shmat((int)rt_atol(tc));
+    if (tc_shm)
+        __rn2_fuzz_ptr = tc_shm + RN2_TC_HDR;
 
     persistent = rt_getenv(envp, RN2_ENV_PERSISTENT) != 0;
     deferred = rt_getenv(envp, RN2_ENV_DEFER) != 0;
@@ -93,11 +106,13 @@ EXPORT int __rn2_persistent_loop(unsigned int max_iterations) {
         if (!fs_started)
             start_forkserver();
         __rn2_prev_loc = 0;
+        stdin_have = 0;
         return 1;
     }
     if (persistent && --cycles) {
         rt_kill(rt_getpid(), RT_SIGSTOP);
         __rn2_prev_loc = 0;
+        stdin_have = 0;
         return 1;
     }
     return 0;
@@ -109,15 +124,21 @@ EXPORT unsigned int __rn2_fuzz_len_get(void) {
         uint32_t n = *(volatile uint32_t *)tc_shm;
         return n > RN2_MAX_INPUT ? RN2_MAX_INPUT : n;
     }
+    __rn2_fuzz_ptr = alt_buf;
+    if (stdin_have) /* stdin is consumed: a second read would return 0 */
+        return stdin_len;
     unsigned int n = 0;
     for (;;) {
         long r = rt_read(0, alt_buf + n, RN2_MAX_INPUT - n);
+        if (r == -4) /* EINTR */
+            continue;
         if (r <= 0)
             break;
         n += (unsigned int)r;
         if (n == RN2_MAX_INPUT)
             break;
     }
-    __rn2_fuzz_ptr = alt_buf;
+    stdin_have = 1;
+    stdin_len = n;
     return n;
 }

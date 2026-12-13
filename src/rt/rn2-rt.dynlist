@@ -1,0 +1,6 @@
+/* Exported from executables linked by rn2-cc, so instrumented shared
+ * libraries (linked or dlopen'ed) bind to the executable's runtime. */
+{
+    __rn2_area_ptr;
+    __rn2_prev_loc;
+};
