@@ -75,6 +75,11 @@ out:
             goto abort;                                                                    \
     } while (0)
 
+static void flip_bytes(uint8_t *p, int n) {
+    for (int k = 0; k < n; k++)
+        p[k] ^= 0xff;
+}
+
 static int deterministic(rn2_t *f, rn2_entry_t *e, uint8_t *b, uint32_t len) {
     uint8_t *eff = rn2_alloc(len);
     uint64_t bits = (uint64_t)len * 8;
@@ -114,21 +119,21 @@ static int deterministic(rn2_t *f, rn2_entry_t *e, uint8_t *b, uint32_t len) {
     if (len < 128 || eff_cnt * 10 > len * 9)
         memset(eff, 1, len);
 
-    STAGE("bitflip 16/8", len - 1);
+    STAGE("bitflip 16/8", len > 1 ? len - 1 : 0);
     for (uint32_t i = 0; i + 1 < len; i++) {
         if (!eff[i] && !eff[i + 1])
             continue;
-        *(uint16_t *)(b + i) ^= 0xffff;
+        flip_bytes(b + i, 2);
         RUN(b, len, "flip16");
-        *(uint16_t *)(b + i) ^= 0xffff;
+        flip_bytes(b + i, 2);
     }
-    STAGE("bitflip 32/8", len - 3);
+    STAGE("bitflip 32/8", len > 3 ? len - 3 : 0);
     for (uint32_t i = 0; i + 3 < len; i++) {
         if (!eff[i] && !eff[i + 1] && !eff[i + 2] && !eff[i + 3])
             continue;
-        *(uint32_t *)(b + i) ^= 0xffffffffu;
+        flip_bytes(b + i, 4);
         RUN(b, len, "flip32");
-        *(uint32_t *)(b + i) ^= 0xffffffffu;
+        flip_bytes(b + i, 4);
     }
 
     STAGE("arith 8/8", (uint64_t)len * 2 * RN2_ARITH_MAX);
@@ -329,7 +334,7 @@ static int havoc(rn2_t *f, uint8_t *base, uint32_t len, uint64_t stage_max, cons
 
 void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
     uint8_t *buf = f->in_buf;
-    if (!rn2_entry_load(e, buf) || !e->len) {
+    if (!rn2_entry_load(e, buf)) {
         e->cal_failed = 1;
         return;
     }
@@ -344,7 +349,8 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
 
     double perf = rn2_calc_score(f, e);
 
-    if (f->det && !e->passed_det && !e->was_fuzzed) {
+    /* An empty input has no bytes to walk: havoc inserts the first ones. */
+    if (f->det && len && !e->passed_det && !e->was_fuzzed) {
         if (deterministic(f, e, buf, len))
             goto done;
     }

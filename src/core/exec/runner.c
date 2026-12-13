@@ -27,6 +27,8 @@ int rn2_runner_opt(rn2_runner_t *r, int c, const char *arg) {
         return 1;
     case 'e':
         r->crash_exitcode = (int)num(arg, "exit code");
+        if (r->crash_exitcode <= 0 || r->crash_exitcode > 255)
+            rn2_die("-e needs an exit code between 1 and 255");
         return 1;
     case 'B':
         r->binary_mode = 1;
@@ -53,7 +55,12 @@ void rn2_runner_open(rn2_runner_t *r, int argc, char **argv) {
     if (!r->timeout_ms)
         r->timeout_ms = 1000;
     const char *tmp = getenv("TMPDIR");
-    r->cur_input = rn2_fmt("%s/.rn2-tool-%d.cur", tmp && *tmp ? tmp : "/tmp", (int)getpid());
+    /* A fresh name nobody else can have planted (shared /tmp). */
+    r->cur_input = rn2_fmt("%s/.rn2-tool-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    int fd = mkstemp(r->cur_input);
+    if (fd < 0)
+        rn2_pdie("cannot create a temporary file in %s", tmp && *tmp ? tmp : "/tmp");
+    close(fd);
 
     rn2_setup_opts_t so = {0};
     so.binary_mode = r->binary_mode;

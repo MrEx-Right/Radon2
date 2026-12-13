@@ -125,6 +125,10 @@ uint64_t rn2_now_ms(void) { return rn2_now_us() / 1000; }
 
 int rn2_mkdir_p(const char *path) {
     char buf[4096];
+    if (!path || !*path) {
+        errno = ENOENT;
+        return -1;
+    }
     snprintf(buf, sizeof(buf), "%s", path);
     for (char *p = buf + 1; *p; p++) {
         if (*p == '/') {
@@ -142,6 +146,11 @@ int rn2_mkdir_p(const char *path) {
 int rn2_is_dir(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+int rn2_is_file(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
 uint8_t *rn2_read_file(const char *path, size_t *len, size_t max) {

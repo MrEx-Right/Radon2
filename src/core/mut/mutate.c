@@ -48,7 +48,7 @@ void rn2_dict_free(rn2_dict_t *d) {
 
 static int hexval(int c) {
     if (c >= '0' && c <= '9') return c - '0';
-    c = tolower(c);
+    c = tolower((unsigned char)c);
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     return -1;
 }

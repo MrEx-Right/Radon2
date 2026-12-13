@@ -56,8 +56,15 @@ void rn2_sync(rn2_t *f) {
         char *op = rn2_fmt("sync_%s", de->d_name);
         f->stage = "sync";
 
+        /* readdir order is arbitrary: only advance the mark after a full
+         * pass, or ids below the highest one seen would be skipped forever. */
+        int complete = 1;
         struct dirent *qe;
-        while ((qe = readdir(q)) && !f->stop) {
+        while ((qe = readdir(q))) {
+            if (f->stop) {
+                complete = 0;
+                break;
+            }
             unsigned id;
             if (sscanf(qe->d_name, "id_%u", &id) != 1 || id < next)
                 continue;
@@ -78,7 +85,7 @@ void rn2_sync(rn2_t *f) {
                 best = id + 1;
         }
         closedir(q);
-        if (best != next)
+        if (complete && best != next)
             write_mark(mark, best);
         free(op);
         free(mark);

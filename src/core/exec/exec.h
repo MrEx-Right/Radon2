@@ -46,6 +46,7 @@ typedef struct rn2_target {
     int trap_shm;
     int input_fd;
     uint32_t input_len;
+    uint64_t input_dev, input_ino; /* @@ file identity, to notice if it is replaced */
     int ctl_fd, st_fd;
     pid_t fs_pid, child;
     uint32_t was_killed;
@@ -54,6 +55,7 @@ typedef struct rn2_target {
     uint64_t crash_addr; /* binary mode: faulting rip of last crash */
     uint64_t execs;
     uint64_t restarts;
+    uint32_t failed_restarts; /* consecutive, reset by every completed run */
 } rn2_target_t;
 
 /* Allocate shared memory, write the input file, start the fork server and

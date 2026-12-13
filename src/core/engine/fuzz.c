@@ -347,6 +347,19 @@ static int crash_site_seen(rn2_t *f, uint64_t key) {
     return 0;
 }
 
+static void add_entry(rn2_t *f, const uint8_t *buf, uint32_t len, const char *op, int nb,
+                      uint32_t cal_timeout_ms) {
+    char *tail = rn2_fmt("src_%06u,op_%s%s", f->cur_id, op, nb == 2 ? ",+cov" : "");
+    rn2_entry_t *e = rn2_queue_add(f, buf, len, tail, NULL);
+    free(tail);
+    e->has_new_cov = nb == 2;
+    uint32_t saved = f->timeout_ms;
+    f->timeout_ms = cal_timeout_ms;
+    if (rn2_calibrate(f, e, buf, len, f->binary_mode) == RN2_FAULT_NONE)
+        rn2_update_bitmap_score(f, e);
+    f->timeout_ms = saved;
+}
+
 int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_fault_t fault,
                             const char *op) {
     uint8_t *map = f->t.map;
@@ -360,25 +373,26 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
         int nb = rn2_has_new_bits(f->virgin, map, f->map_size);
         if (!nb)
             return 0;
-        char *tail = rn2_fmt("src_%06u,op_%s%s", f->cur_id, op, nb == 2 ? ",+cov" : "");
         if (f->binary_mode)
             memcpy(f->first_trace, map, f->map_size);
-        rn2_entry_t *e = rn2_queue_add(f, buf, len, tail, NULL);
-        free(tail);
-        e->has_new_cov = nb == 2;
-        if (rn2_calibrate(f, e, buf, len, f->binary_mode) == RN2_FAULT_NONE)
-            rn2_update_bitmap_score(f, e);
+        add_entry(f, buf, len, op, nb, f->timeout_ms);
         return 1;
     }
 
-    if (f->binary_mode) /* one-shot traps: blocks seen here are gone for good */
-        rn2_has_new_bits(f->virgin, map, f->map_size);
+    /* One-shot traps: blocks seen here are gone for good, whatever happens
+     * to this input, so they must be accounted for now. */
+    int nb_bin = f->binary_mode ? rn2_has_new_bits(f->virgin, map, f->map_size) : 0;
 
     if (fault == RN2_FAULT_TMOUT) {
         f->total_tmouts++;
+        uint8_t *trace = NULL; /* binary mode: blocks this input revealed */
         if (f->binary_mode) {
-            if (!rn2_count_bytes(map, f->map_size) && f->unique_hangs)
+            if (nb_bin) {
+                trace = rn2_alloc(f->map_size);
+                memcpy(trace, map, f->map_size);
+            } else if (!rn2_count_bytes(map, f->map_size) && f->unique_hangs) {
                 return 0;
+            }
         } else {
             rn2_classify(map, f->map_size);
             rn2_simplify(map, f->map_size);
@@ -387,13 +401,36 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
         }
         if (f->hang_timeout_ms > f->timeout_ms) {
             rn2_fault_t again = rn2_target_run(&f->t, buf, len, f->hang_timeout_ms);
+            if (f->binary_mode) {
+                int nb2 = rn2_has_new_bits(f->virgin, map, f->map_size);
+                if (nb2 > nb_bin)
+                    nb_bin = nb2;
+                if (nb2 && !trace) {
+                    trace = rn2_alloc(f->map_size);
+                    memset(trace, 0, f->map_size);
+                }
+                if (trace)
+                    for (uint32_t i = 0; i < f->map_size; i++)
+                        trace[i] |= map[i];
+            }
             if (again == RN2_FAULT_CRASH) {
+                free(trace);
                 fault = RN2_FAULT_CRASH;
                 goto crash;
             }
-            if (again != RN2_FAULT_TMOUT)
+            if (again != RN2_FAULT_TMOUT) {
+                /* Slow but finite. In binary mode it may be the only input
+                 * that ever reaches the blocks it untrapped: keep it. */
+                if (trace) {
+                    memcpy(f->first_trace, trace, f->map_size);
+                    free(trace);
+                    add_entry(f, buf, len, op, nb_bin, f->hang_timeout_ms);
+                    return 1;
+                }
                 return 0;
+            }
         }
+        free(trace);
         char *p = rn2_fmt("%s/hangs/id_%06u,src_%06u,op_%s", f->out, f->next_hang_id++, f->cur_id, op);
         if (rn2_write_file(p, buf, len) < 0)
             rn2_pdie("cannot write %s", p);
@@ -485,6 +522,7 @@ void rn2_engine_run(rn2_t *f) {
         sync_ms = strtoull(se, NULL, 10);
     f->last_sync_ms = rn2_now_ms();
 
+    uint32_t failed_in_row = 0;
     while (!f->stop) {
         rn2_cull_queue(f);
         if (f->cur >= f->qn) {
@@ -500,8 +538,13 @@ void rn2_engine_run(rn2_t *f) {
                 f->use_splicing = 1;
         }
         rn2_entry_t *e = f->q[f->cur++];
-        if (e->cal_failed)
+        if (e->cal_failed) {
+            /* Nothing left that can run: stop instead of spinning. */
+            if (++failed_in_row >= f->qn)
+                rn2_die("no queue entry can be run any more (all failed calibration)");
             continue;
+        }
+        failed_in_row = 0;
 
         if (f->pending_favored) {
             if ((e->was_fuzzed || !e->favored) && rn2_r(f, 100) < 99)

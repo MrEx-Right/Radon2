@@ -37,7 +37,8 @@ uint32_t rn2_hash_map(const uint8_t *map, size_t size);
 void rn2_simplify(uint8_t *map, size_t size);
 /* Bitset (size/8 bytes) of edges hit, for favored-set computation. */
 void rn2_minimize(uint8_t *bits, const uint8_t *map, size_t size);
-/* First non-zero 32-byte chunk >= off, or size. */
+/* First non-zero 32-byte chunk at or after the one holding off, or size.
+ * size must be a multiple of 128 (the AVX2 kernel reads 128 bytes a step). */
 size_t rn2_next_nonzero(const uint8_t *map, size_t off, size_t size);
 
 /* Scalar reference implementations (unit tests compare against these). */

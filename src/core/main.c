@@ -245,6 +245,10 @@ static int run_jobs(opts_t *o) {
                     pids[i] = 0;
                     w[i].alive = 0;
                     running--;
+                    /* -X: the first worker to find a crash ends the run. */
+                    if (!stopping && o->base.exit_on_crash && WIFEXITED(st) &&
+                        WEXITSTATUS(st) == 0)
+                        g_sup_stop = 1;
                     if (!stopping && !(WIFEXITED(st) && WEXITSTATUS(st) == 0)) {
                         if (ui)
                             rn2_tui_stop(), ui = 0;

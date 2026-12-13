@@ -33,6 +33,7 @@ uint64_t rn2_now_ms(void);
 
 int rn2_mkdir_p(const char *path);
 int rn2_is_dir(const char *path);
+int rn2_is_file(const char *path); /* regular file */
 uint8_t *rn2_read_file(const char *path, size_t *len, size_t max);
 int rn2_write_file(const char *path, const void *data, size_t len);
 int rn2_file_contains(const char *path, const char *needle);

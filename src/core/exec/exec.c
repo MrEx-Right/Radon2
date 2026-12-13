@@ -21,6 +21,7 @@
 
 #define HANDSHAKE_MS_DEFAULT 10000
 #define CTRL_MS 10000
+#define MAX_FAILED_RESTARTS 32 /* in a row, with no completed run between */
 
 /* Shared memory is marked for removal right after creation; Linux keeps it
  * alive while attached, so nothing can leak even if rn2 is SIGKILLed. */
@@ -94,6 +95,8 @@ static void child_setup_and_exec(rn2_target_t *t, int ctl_r, int st_w) {
         dup2(nul, 1);
         dup2(nul, 2);
     }
+    if (nul > 2)
+        close(nul); /* do not leak an extra descriptor into the target */
 
     char buf[32];
     snprintf(buf, sizeof(buf), "%d", t->map_shm);
@@ -211,6 +214,30 @@ static void spawn(rn2_target_t *t) {
         rn2_pdie("fork server handshake write");
 }
 
+static void open_input_file(rn2_target_t *t) {
+    if (t->input_fd > 0)
+        close(t->input_fd);
+    t->input_fd = open(t->cur_input, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    struct stat st;
+    if (t->input_fd < 0 || fstat(t->input_fd, &st) < 0)
+        rn2_pdie("cannot create %s", t->cur_input);
+    t->input_dev = st.st_dev;
+    t->input_ino = st.st_ino;
+    t->input_len = UINT32_MAX;
+}
+
+/* The target may delete, rename or grow its @@ file: make sure the next run
+ * finds exactly this test case at the path it was given. */
+static void check_input_file(rn2_target_t *t) {
+    struct stat st;
+    if (stat(t->cur_input, &st) < 0 || st.st_dev != t->input_dev || st.st_ino != t->input_ino) {
+        open_input_file(t);
+        return;
+    }
+    if ((uint64_t)st.st_size != t->input_len)
+        t->input_len = UINT32_MAX; /* grew behind our back: truncate after writing */
+}
+
 void rn2_target_start(rn2_target_t *t) {
     signal(SIGPIPE, SIG_IGN);
 
@@ -235,9 +262,7 @@ void rn2_target_start(rn2_target_t *t) {
 
     if (t->input_fd <= 0) {
         if (t->cur_input) {
-            t->input_fd = open(t->cur_input, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-            if (t->input_fd < 0)
-                rn2_pdie("cannot create %s", t->cur_input);
+            open_input_file(t);
         } else {
             t->input_fd = memfd_create("rn2-input", MFD_CLOEXEC);
             if (t->input_fd < 0)
@@ -265,6 +290,12 @@ static void kill_server(rn2_target_t *t) {
 static void restart(rn2_target_t *t) {
     kill_server(t);
     t->restarts++;
+    if (++t->failed_restarts > MAX_FAILED_RESTARTS)
+        rn2_die("the fork server died %u times in a row without completing a run.\n"
+                "    Try the target by hand (rn2-showmap -d) to see why.",
+                MAX_FAILED_RESTARTS);
+    if (t->trap) /* blocks the dead server never processed will simply trap again */
+        t->trap->found_count = 0;
     spawn(t);
 }
 
@@ -280,6 +311,8 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
         memcpy(t->tc + RN2_TC_HDR, data, len);
         *(volatile uint32_t *)t->tc = len;
     } else {
+        if (t->cur_input)
+            check_input_file(t);
         if (pwrite(t->input_fd, data, len, 0) != (ssize_t)len)
             rn2_pdie("writing test case");
         if (len < t->input_len && ftruncate(t->input_fd, len) < 0)
@@ -317,6 +350,7 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
     }
 
     t->execs++;
+    t->failed_restarts = 0;
     t->last_signal = 0;
     t->last_exit = -1;
     t->crash_addr = 0;

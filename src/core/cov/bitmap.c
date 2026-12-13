@@ -49,6 +49,7 @@ static uint32_t crc32c_u64(uint32_t crc, uint64_t v) {
 /* ---- dispatch ---- */
 
 size_t rn2_next_nonzero(const uint8_t *map, size_t off, size_t size) {
+    off &= ~(size_t)31; /* chunks are 32-byte aligned (see bitmap.h) */
     return use_avx2 ? rn2_avx2_next_nonzero(map, off, size) : next_nonzero_ref(map, off, size);
 }
 
