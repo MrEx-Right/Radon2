@@ -7,6 +7,10 @@ and measures per-CPU load from /proc/stat. Every COV_EVERY seconds it replays
 the queue entries it has not seen yet through that lane's gcov build (pinned
 to gcov_cpu) and re-reads line/branch coverage. Stops after the final
 coverage pass once <workdir>/fuzzers-done appears.
+
+A lane may run several instances (-M m / -S s1..): speed and execs are
+summed over them, queue and edges are the largest instance's, crashes and
+hangs are summed, and every instance's queue is replayed.
 """
 import json
 import os
@@ -80,27 +84,29 @@ def gcov_summary(gdir):
 
 lanes = []
 for L in meta["lanes"]:
-    sub = "main" if L["fuzzer"] == "rn2" else "default"
-    lanes.append(dict(L, dir=os.path.join(work, "out-%s" % L["id"], sub),
+    insts = L.get("insts") or ["main" if L["fuzzer"] == "rn2" else "default"]
+    L.setdefault("cpus", [L["cpu"]])
+    lanes.append(dict(L, dirs=[os.path.join(work, "out-%s" % L["id"], i) for i in insts],
                       gdir=os.path.join(work, "gcov-%s" % L["id"]), seen=set(),
-                      series=[], prev=None, eps_now=0.0, lines=0, branches=0,
+                      series=[], prev={}, eps_inst={}, eps_now=0.0, lines=0, branches=0,
                       lines_total=0, branches_total=0, first_crash=None, replayed=0,
                       replay_s=0.0, stats={}))
 
 
 def replay(L):
-    qd = os.path.join(L["dir"], "queue")
-    try:
-        names = sorted(f for f in os.listdir(qd) if not f.startswith("."))
-    except OSError:
-        return
+    paths = []
+    for d in L["dirs"]:
+        qd = os.path.join(d, "queue")
+        try:
+            paths += sorted(os.path.join(qd, f) for f in os.listdir(qd) if not f.startswith("."))
+        except OSError:
+            pass
     t0 = time.time()
     binp = os.path.join(L["gdir"], "bin")
-    for f in names:
-        p = os.path.join(qd, f)
-        if f in L["seen"] or not os.path.isfile(p):
+    for p in paths:
+        if p in L["seen"] or not os.path.isfile(p):
             continue
-        L["seen"].add(f)
+        L["seen"].add(p)
         try:
             with open(p, "rb") as fh:
                 subprocess.run([binp], stdin=fh, stdout=subprocess.DEVNULL,
@@ -110,6 +116,46 @@ def replay(L):
     L["lines"], L["lines_total"], L["branches"], L["branches_total"] = gcov_summary(L["gdir"])
     L["replayed"] = len(L["seen"])
     L["replay_s"] = round(L["replay_s"] + time.time() - t0, 1)
+
+
+def sample(L, t):
+    execs_all = avg_all = now_all = 0.0
+    q_max = cr = hg = ed = cy = 0
+    first = None
+    for d in L["dirs"]:
+        s = read_stats(os.path.join(d, "fuzzer_stats"))
+        if first is None:
+            first = s
+        execs, lu = num(s, "execs_done"), num(s, "last_update")
+        pv = L["prev"].get(d)
+        if pv and lu > pv[0]:
+            L["eps_inst"][d] = round((execs - pv[1]) / (lu - pv[0]), 1)
+        if not pv or lu > pv[0]:
+            L["prev"][d] = (lu, execs)
+        rt = max(num(s, "run_time"), 1.0)
+        try:
+            q = sum(1 for f in os.listdir(os.path.join(d, "queue")) if not f.startswith("."))
+        except OSError:
+            q = 0
+        execs_all += execs
+        avg_all += execs / rt
+        now_all += L["eps_inst"].get(d, 0.0)
+        q_max = max(q_max, q)
+        cr += int(num(s, "saved_crashes"))
+        hg += int(num(s, "saved_hangs"))
+        ed = max(ed, int(num(s, "edges_found")))
+        cy = max(cy, int(num(s, "cycles_done")))
+    L["stats"] = {k: first.get(k, "") for k in ("execs_done", "execs_per_sec", "corpus_count",
+                                                "edges_found", "stability", "cycles_done",
+                                                "saved_crashes", "saved_hangs", "run_time",
+                                                "last_update", "bitmap_cvg", "exec_timeout")}
+    L["stats"].update(execs_done=str(int(execs_all)), execs_per_sec="%.1f" % avg_all,
+                      instances=str(len(L["dirs"])))
+    L["eps_now"] = round(now_all, 1)
+    if cr and L["first_crash"] is None:
+        L["first_crash"] = t
+    L["series"].append([t, int(execs_all), round(avg_all, 1), L["eps_now"], q_max, cr, hg, ed,
+                        L["lines"], L["branches"], cy])
 
 
 prev_cpu = cpu_times()
@@ -137,27 +183,7 @@ while True:
             replay(L)
 
     for L in lanes:
-        s = read_stats(os.path.join(L["dir"], "fuzzer_stats"))
-        L["stats"] = {k: s.get(k, "") for k in ("execs_done", "execs_per_sec", "corpus_count",
-                                                "edges_found", "stability", "cycles_done",
-                                                "saved_crashes", "saved_hangs", "run_time",
-                                                "last_update", "bitmap_cvg", "exec_timeout")}
-        execs, lu = num(s, "execs_done"), num(s, "last_update")
-        if L["prev"] and lu > L["prev"][0]:
-            L["eps_now"] = round((execs - L["prev"][1]) / (lu - L["prev"][0]), 1)
-        if not L["prev"] or lu > L["prev"][0]:
-            L["prev"] = (lu, execs)
-        rt = max(num(s, "run_time"), 1.0)
-        try:
-            q = sum(1 for f in os.listdir(os.path.join(L["dir"], "queue")) if not f.startswith("."))
-        except OSError:
-            q = 0
-        cr = int(num(s, "saved_crashes"))
-        if cr and L["first_crash"] is None:
-            L["first_crash"] = t
-        L["series"].append([t, int(execs), round(execs / rt, 1), L["eps_now"], q, cr,
-                            int(num(s, "saved_hangs")), int(num(s, "edges_found")),
-                            L["lines"], L["branches"], int(num(s, "cycles_done"))])
+        sample(L, t)
 
     if done:
         status = "done"
@@ -167,9 +193,9 @@ while True:
         "cols": COLS,
         "util_now": [util_now[c] for c in sorted(util_now)],
         "util_avg": [round(util_sum[c] / util_n, 1) for c in sorted(util_sum)],
-        "lanes": [{k: L[k] for k in ("id", "fuzzer", "target", "cpu", "lines", "lines_total",
-                                     "branches", "branches_total", "first_crash", "replayed",
-                                     "replay_s", "stats", "series")} for L in lanes],
+        "lanes": [{k: L[k] for k in ("id", "fuzzer", "target", "cpu", "cpus", "lines",
+                                     "lines_total", "branches", "branches_total", "first_crash",
+                                     "replayed", "replay_s", "stats", "series")} for L in lanes],
     }
     for path in {out, os.path.join(work, "live.json")}:
         tmp = path + ".tmp"

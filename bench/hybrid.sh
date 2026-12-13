@@ -11,6 +11,8 @@
 #   cpu0  sampler     cpu2  rn2  cjson   cpu4  afl  cjson
 #   cpu10 gcov replay cpu6  rn2  png     cpu8  afl  png
 # Override with LANES="rn2:cjson:2 afl:cjson:4 ..." SAMPLER_CPU=0 GCOV_CPU=10.
+# A lane given a CPU list (rn2:png:0,1) runs one instance per CPU as an
+# -M m / -S s1.. session; the sampler sums their speed and replays every queue.
 set -euo pipefail
 
 DUR=${1:-1800}
@@ -45,6 +47,18 @@ png_srcs() {
     done
 }
 cc_run() { env -u AFL_CC -u AFL_CXX "$@"; }
+# One instance per CPU in the lane's list. A one-CPU lane is a plain single
+# instance (rn2 "main", AFL++ "default"); more CPUs make a -M m / -S sN session.
+inst_names() { # inst_names <fuzzer> <cpu,list>
+    local n i
+    n=$(tr ',' '\n' <<<"$2" | wc -l)
+    if [ "$n" -eq 1 ]; then
+        [ "$1" = rn2 ] && echo main || echo default
+        return
+    fi
+    echo m
+    for ((i = 1; i < n; i++)); do echo "s$i"; done
+}
 build() { # build <target> <compiler> <out> [flags...]
     local t=$1 cc=$2 out=$3
     shift 3
@@ -84,7 +98,8 @@ for l in $LANES; do
     g=$WORK/gcov-$fz-$t
     mkdir -p "$g"
     (cd "$g" && build "$t" gcc "$g/bin" --coverage -O0 >"$g/build.log" 2>&1) || die "gcov build $t"
-    lanes_json+="${lanes_json:+,}{\"id\":\"$fz-$t\",\"fuzzer\":\"$fz\",\"target\":\"$t\",\"cpu\":$cpu}"
+    insts=$(inst_names "$fz" "$cpu" | sed 's/.*/"&"/' | paste -sd,)
+    lanes_json+="${lanes_json:+,}{\"id\":\"$fz-$t\",\"fuzzer\":\"$fz\",\"target\":\"$t\",\"cpu\":${cpu%%,*},\"cpus\":[$cpu],\"insts\":[$insts]}"
 done
 
 AFL_VER=$(afl-fuzz -h 2>&1 | grep -oE '\+\+[0-9.a-z]+' | head -1 | tr -d '+' || true)
@@ -94,7 +109,7 @@ cat >"$WORK/meta.json" <<EOF
  "rn2":"$($RN2/rn2 --version)","afl":"AFL++ ${AFL_VER:-?}","afl_cc":"$AFL_CC (clang ${CLANG_VER:-?})",
  "rn2_cc":"rn2-cc (gcc $(gcc -dumpfullversion))",
  "cpu":"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')",
- "kernel":"$(uname -r)","nproc":$(nproc),"lanes":[$lanes_json]}
+ "kernel":"$(uname -r)","label":"${LABEL:-}","nproc":$(nproc),"lanes":[$lanes_json]}
 EOF
 
 echo "[*] launching $(wc -w <<<"$LANES") lanes for ${DUR}s"
@@ -102,17 +117,25 @@ START=$(date +%s)
 echo "$START" >"$WORK/start"
 pids=()
 for l in $LANES; do
-    IFS=: read -r fz t cpu <<<"$l"
+    IFS=: read -r fz t cpus <<<"$l"
     o=$WORK/out-$fz-$t
-    if [ "$fz" = rn2 ]; then
-        RN2_NO_AFFINITY=1 taskset -c "$cpu" "$RN2/rn2" -q -V "$DUR" -i "$WORK/seeds-$t" -o "$o" \
-            -- "$WORK/$t-rn2" >"$WORK/$fz-$t.log" 2>&1 &
-    else
-        AFL_NO_UI=1 AFL_NO_AFFINITY=1 AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
-            taskset -c "$cpu" timeout $((DUR + 120)) afl-fuzz -V "$DUR" -i "$WORK/seeds-$t" -o "$o" \
-            -- "$WORK/$t-afl" >"$WORK/$fz-$t.log" 2>&1 &
-    fi
-    pids+=($!)
+    mapfile -t names < <(inst_names "$fz" "$cpus")
+    IFS=, read -r -a cl <<<"$cpus"
+    for i in "${!cl[@]}"; do
+        cpu=${cl[$i]} nm=${names[$i]} role=()
+        if [ "${#cl[@]}" -gt 1 ]; then
+            [ "$i" -eq 0 ] && role=(-M "$nm") || role=(-S "$nm")
+        fi
+        if [ "$fz" = rn2 ]; then
+            RN2_NO_AFFINITY=1 taskset -c "$cpu" "$RN2/rn2" -q -V "$DUR" "${role[@]}" \
+                -i "$WORK/seeds-$t" -o "$o" -- "$WORK/$t-rn2" >"$WORK/$fz-$t-$nm.log" 2>&1 &
+        else
+            AFL_NO_UI=1 AFL_NO_AFFINITY=1 AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
+                taskset -c "$cpu" timeout $((DUR + 120)) afl-fuzz -V "$DUR" "${role[@]}" \
+                -i "$WORK/seeds-$t" -o "$o" -- "$WORK/$t-afl" >"$WORK/$fz-$t-$nm.log" 2>&1 &
+        fi
+        pids+=($!)
+    done
 done
 echo "${pids[*]}" >"$WORK/pids"
 
