@@ -11,6 +11,8 @@
  *   <libdir>/rn2-rt.o -Wl,-u,fork   when linking an executable, which also
  *                           exports the runtime symbols (rn2-rt.dynlist)
  *   <libdir>/rn2-rt-dso.o   when linking a shared library (weak fallbacks)
+ * Under clang, -flto is dropped: clang LTO generates code in the linker,
+ * where rn2-as cannot instrument it.
  */
 #include <errno.h>
 #include <limits.h>
@@ -74,6 +76,13 @@ static int is_relocatable_wl(const char *a) {
         if (!strcmp(tok, "-r") || !strcmp(tok, "--relocatable") || !strcmp(tok, "-i"))
             return 1;
     return 0;
+}
+
+/* -flto, -flto=thin|full|auto|N, -ffat-lto-objects, -fno-lto ... */
+static int is_lto_flag(const char *a) {
+    return !strcmp(a, "-flto") || !strncmp(a, "-flto=", 6) ||
+           !strcmp(a, "-ffat-lto-objects") || !strcmp(a, "-fno-fat-lto-objects") ||
+           !strncmp(a, "-flto-jobs=", 11) || !strcmp(a, "-fwhole-program-vtables");
 }
 
 int main(int argc, char **argv) {
@@ -143,8 +152,15 @@ int main(int argc, char **argv) {
         return 1;
     int n = 0;
     nargv[n++] = (char *)compiler;
-    for (int i = 1; i < argc; i++)
+    for (int i = 1; i < argc; i++) {
+        /* clang -flto writes LLVM bitcode and generates code inside the
+         * linker, so the assembler (rn2-as) never runs and nothing gets
+         * instrumented. Build clang LTO requests as regular objects. gcc's
+         * LTO still goes through "as" at link time and is left alone. */
+        if (clang && is_lto_flag(argv[i]))
+            continue;
         nargv[n++] = argv[i];
+    }
     if (inputs > 0) {
         nargv[n++] = bflag;
         if (clang)
