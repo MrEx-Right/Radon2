@@ -3,6 +3,32 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+### Fixed
+
+**Binary mode (`-B`)**
+- Static ELFs whose executable `PT_LOAD` segments are not adjacent (custom
+  linker scripts) no longer stop the runtime at start: each segment is made
+  writable on its own instead of one range over the gap.
+
+**Engine**
+- Sync imports empty inputs from other instances.
+- On resume, the crash and hang counts are the number of saved files, not
+  the highest id + 1.
+- `rn2_could_be_interest` (`-D`) no longer shifts into the sign bit of an
+  `int` (undefined behaviour reported by UBSan).
+
+**Toolchain and runtime**
+- `rn2-cc -static-pie` programs no longer crash at start (`--dynamic-list`
+  was added as for dynamic programs).
+- `rn2-cc` finds `-r` in `-Wl,` lists of any length; past 255 bytes it was
+  missed and the runtime ended up linked twice.
+- `rn2-as` puts its temporary file in `TMPDIR`, rejects an invalid
+  `RN2_INST_RATIO` instead of silently instrumenting nothing, and frees its
+  argument list (LeakSanitizer builds failed every compile).
+- `rn2-showmap`, `rn2-tmin` and `rn2-cmin` free the target's argv and block
+  table on exit.
+
 ## [2.0.1] - 2026-12-13
 ### Fixed
 
