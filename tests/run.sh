@@ -171,6 +171,54 @@ if scenario cc-shared; then
     fi
 fi
 
+if scenario cc-static-pie; then
+    LOG=$W/staticpie.log
+    if ! "${RN2_CC:-gcc}" -static-pie "$SRC/magic.c" -o "$W/sp-plain" >"$LOG" 2>&1; then
+        skipped "toolchain cannot link -static-pie"
+    else
+        # The dynamic-list export made such programs crash before main.
+        out=$(rn2-cc -O2 -static-pie "$SRC/magic.c" -o "$W/sp" >>"$LOG" 2>&1 && echo AAAA | "$W/sp")
+        [ "$out" = "ok" ] && ok || bad "-static-pie program misbehaves: '$out'"
+    fi
+fi
+
+if scenario cc-partial-long-wl; then
+    # -r hidden behind >255 bytes of other -Wl, options: no runtime in the
+    # partial link, or the final link has it twice.
+    LOG=$W/partial.log
+    d=$W/partial
+    mkdir -p "$d"
+    echo 'int lib_add(int a, int b) { return a + b; }' >"$d/lib.c"
+    printf '#include <stdio.h>\nint lib_add(int, int);\nint main(void) { printf("%%d\\n", lib_add(2, 3)); return 0; }\n' >"$d/main.c"
+    pad=$(printf -- '-L/nonexistent/%0240d' 0)
+    if rn2-cc -O2 -c "$d/lib.c" -o "$d/lib.o" >"$LOG" 2>&1 &&
+        rn2-cc -no-pie -nostdlib "-Wl,$pad,-r" "$d/lib.o" -o "$d/part.o" >>"$LOG" 2>&1 &&
+        rn2-cc -O2 "$d/main.c" "$d/part.o" -o "$d/prog" >>"$LOG" 2>&1 &&
+        [ "$("$d/prog")" = 5 ]; then ok; else bad "partial link with a long -Wl, list failed"; fi
+fi
+
+if scenario as-tmpdir; then
+    LOG=$W/astmp.log
+    mkdir -p "$W/astmp"
+    TMPDIR=$W/astmp RN2_KEEP_ASM=1 rn2-cc -O2 -c "$SRC/magic.c" -o "$W/astmp.o" >"$LOG" 2>&1
+    n=$(ls "$W/astmp" | grep -c '^rn2-as-.*\.s$')
+    rm -f "$W"/astmp/rn2-as-*.s
+    [ "$n" -ge 1 ] && ok || bad "rn2-as did not put its temporary file in TMPDIR"
+fi
+
+if scenario as-inst-ratio; then
+    LOG=$W/ratio.log
+    for v in abc 50x -1 101; do
+        if RN2_INST_RATIO=$v rn2-cc -c "$SRC/magic.c" -o "$W/ratio.o" >>"$LOG" 2>&1; then
+            echo "RN2_INST_RATIO=$v accepted" >>"$LOG"
+        fi
+    done
+    if grep -q accepted "$LOG"; then bad "an invalid RN2_INST_RATIO was accepted"
+    elif ! RN2_VERBOSE=1 RN2_INST_RATIO=50 rn2-cc -c "$SRC/magic.c" -o "$W/ratio.o" >>"$LOG" 2>&1; then
+        bad "RN2_INST_RATIO=50 rejected"
+    else ok; fi
+fi
+
 if scenario harness-macros; then
     LOG=$W/args.log
     : >"$LOG"
@@ -310,6 +358,19 @@ if scenario resume; then
         bad "resume failed (rc $rc)"
 fi
 
+if scenario resume-crash-count; then
+    seeds "$W/in-rc" AAAA
+    fuzz rc 60 -X -i "$W/in-rc" -- "$W/magic"
+    c=$(ls "$OUT/main/crashes" 2>/dev/null | grep '^id_' | head -1)
+    if [ -z "$c" ]; then bad "no crash to resume from"
+    else
+        cp "$OUT/main/crashes/$c" "$OUT/main/crashes/id_000009,manual"  # gap in the ids
+        LOG=$W/rc2.log
+        timeout 60 rn2 -q -V 1 -i - -o "$OUT" -- "$W/magic" >"$LOG" 2>&1
+        grep -q 'resuming .* 2 crashes' "$LOG" && ok || bad "resume miscounted crashes"
+    fi
+fi
+
 if scenario parallel; then
     seeds "$W/in-par" AAAA
     RN2_SYNC_MS=1000 fuzz par 6 -j 2 -i "$W/in-par" -- "$W/magic"
@@ -318,6 +379,25 @@ if scenario parallel; then
     elif [ "$(INST=w00 queue)" -lt 1 ] || [ "$(INST=w01 queue)" -lt 1 ]; then bad "empty worker queue"
     elif [ ! -f "$OUT/w01/.synced/w00" ] || [ ! -f "$OUT/w00/.synced/w01" ]; then bad "no sync"
     else ok; fi
+fi
+
+if scenario sync-empty-input; then
+    # Another instance found that an empty input crashes the target.
+    d=$W/syncE
+    mkdir -p "$d"
+    printf '#include <unistd.h>\nint main(void) { char b[8]; if (read(0, b, 8) == 0) *(volatile int *)0 = 1; return 0; }\n' >"$d/t.c"
+    if rn2-cc -O2 "$d/t.c" -o "$d/t" >"$d/build.log" 2>&1; then
+        seeds "$d/in" AAAA
+        OUT=$d/out
+        mkdir -p "$OUT/other/queue"
+        : >"$OUT/other/queue/id_000000,orig_empty"
+        LOG=$d/sync.log
+        RN2_SYNC_MS=500 timeout 60 rn2 -q -V 4 -S s1 -i "$d/in" -o "$OUT" -- "$d/t" >"$LOG" 2>&1
+        ls "$OUT/s1/crashes" 2>/dev/null | grep -q 'op_sync_other' && ok ||
+            bad "empty input from another instance not imported"
+    else
+        bad "build failed"
+    fi
 fi
 
 if scenario parallel-exit-on-crash; then
@@ -399,6 +479,52 @@ if scenario binary-own-int3 && [ -x "$W/b-int3" ]; then
     LOG=$W/int3.log
     timeout 60 rn2-showmap -B -t 2000 -i "$W/int3.in" -o "$W/int3.map" -- "$W/b-int3" >"$LOG" 2>&1
     grep -q CRASH "$LOG" && ok || bad "the target's own int3 was not reported as a crash"
+fi
+
+if scenario binary-split-text; then
+    # Two R E PT_LOADs with unmapped space between them (custom linker script).
+    d=$W/split
+    mkdir -p "$d"
+    cat >"$d/t.c" <<'EOF'
+static long sys3(long n, long a, long b, long c) {
+    long r;
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
+    return r;
+}
+__attribute__((section(".text2"), noinline)) int check(const char *b, long n) {
+    return n >= 2 && b[0] == 'X' && b[1] == 'Y';
+}
+static char buf[64];
+void _start(void) {
+    long n = sys3(0, 0, (long)buf, 64);
+    if (check(buf, n))
+        *(volatile int *)0 = 1;
+    sys3(60, 0, 0, 0);
+    for (;;) ;
+}
+EOF
+    cat >"$d/t.ld" <<'EOF'
+ENTRY(_start)
+PHDRS { t1 PT_LOAD FILEHDR PHDRS FLAGS(5); t2 PT_LOAD FLAGS(5); d PT_LOAD FLAGS(6); }
+SECTIONS {
+  . = 0x400000 + SIZEOF_HEADERS;
+  .text  : { *(.text .text.*) } :t1
+  . = 0x800000;
+  .text2 : { *(.text2) } :t2
+  . = 0xA00000;
+  .data  : { *(.data .data.* .bss .bss.* COMMON) } :d
+  /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
+}
+EOF
+    LOG=$d/log
+    if gcc -O1 -static -nostdlib -fno-pie -no-pie -fno-stack-protector -fcf-protection=none \
+        -Wl,--build-id=none -Wl,-T,"$d/t.ld" "$d/t.c" -o "$d/t" >"$LOG" 2>&1; then
+        printf XY >"$d/xy"
+        timeout 60 rn2-showmap -B -i "$d/xy" -o "$d/map" -- "$d/t" >>"$LOG" 2>&1
+        grep -q CRASH "$LOG" && ok || bad "split executable segments not handled"
+    else
+        skipped "cannot link the split-segment target"
+    fi
 fi
 
 if scenario binary-threads && [ -x "$W/b-threads" ]; then
