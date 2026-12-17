@@ -387,6 +387,15 @@ void rn2_target_stop(rn2_target_t *t) {
     if (t->input_fd > 0)
         close(t->input_fd);
     t->input_fd = -1;
+    if (t->argv) {
+        for (char **a = t->argv; *a; a++)
+            free(*a);
+        free(t->argv);
+        t->argv = NULL;
+    }
+    free((void *)t->preload);
+    free((void *)t->blob);
+    t->preload = t->blob = NULL;
 }
 
 int rn2_target_probe(rn2_target_t *t, const char *path, int *has_runtime) {

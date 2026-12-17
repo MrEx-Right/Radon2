@@ -88,6 +88,7 @@ void rn2_runner_close(rn2_runner_t *r) {
     g_runner = NULL;
     rn2_die_hook = NULL;
     rn2_target_stop(&r->t);
+    rn2_blocks_free(&r->blocks); /* the target's block table points here */
     if (r->cur_input) {
         unlink(r->cur_input);
         free(r->cur_input);

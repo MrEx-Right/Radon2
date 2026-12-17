@@ -138,6 +138,8 @@ void rn2_engine_init(rn2_t *f, int argc, char **argv) {
     so.cur_input = rn2_fmt("%s/.cur_input", f->out);
     so.quiet = 0;
     rn2_target_prepare(&f->t, argc, argv, &so, &f->blocks);
+    if (!f->t.cur_input) /* no @@: the target reads stdin */
+        free((char *)so.cur_input);
     f->map_size = f->t.map_size;
 
     f->virgin = rn2_alloc(f->map_size);

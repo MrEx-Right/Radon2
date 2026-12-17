@@ -66,15 +66,22 @@ static int takes_arg(const char *a) {
     return 0;
 }
 
-/* -Wl,...,-r,... or -Wl,--relocatable */
+static int tok_is(const char *tok, size_t n, const char *s) {
+    return strlen(s) == n && !memcmp(tok, s, n);
+}
+
+/* -Wl,...,-r,... or -Wl,--relocatable (any length: scanned in place) */
 static int is_relocatable_wl(const char *a) {
     if (strncmp(a, "-Wl,", 4) != 0)
         return 0;
-    char buf[256];
-    snprintf(buf, sizeof(buf), "%s", a + 4);
-    for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ","))
-        if (!strcmp(tok, "-r") || !strcmp(tok, "--relocatable") || !strcmp(tok, "-i"))
+    for (const char *p = a + 4; *p;) {
+        size_t n = strcspn(p, ",");
+        if (tok_is(p, n, "-r") || tok_is(p, n, "--relocatable") || tok_is(p, n, "-i"))
             return 1;
+        p += n;
+        if (*p)
+            p++;
+    }
     return 0;
 }
 
@@ -135,8 +142,8 @@ int main(int argc, char **argv) {
             compile_only = 1;
         else if (!strcmp(a, "-shared"))
             shared = 1;
-        else if (!strcmp(a, "-static"))
-            is_static = 1;
+        else if (!strcmp(a, "-static") || !strcmp(a, "-static-pie"))
+            is_static = 1; /* no dynamic symbol table to export into */
         else if (!strcmp(a, "-r") || is_relocatable_wl(a))
             partial = 1; /* ld -r: the final link adds the runtime once */
         else if (takes_arg(a))

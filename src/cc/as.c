@@ -16,6 +16,7 @@
  */
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -297,10 +298,16 @@ int main(int argc, char **argv) {
 
     unsigned ratio = 100;
     const char *r = getenv("RN2_INST_RATIO");
-    if (r) {
-        ratio = (unsigned)atoi(r);
-        if (ratio > 100)
-            ratio = 100;
+    if (r && *r) {
+        /* atoi("abc") == 0 would silently turn instrumentation off. */
+        char *end;
+        errno = 0;
+        unsigned long v = strtoul(r, &end, 10);
+        if (errno || end == r || *end || r[0] == '-' || v > 100) {
+            fprintf(stderr, "rn2-as: invalid RN2_INST_RATIO '%s' (expected 0-100)\n", r);
+            return 1;
+        }
+        ratio = (unsigned)v;
     }
 
     int skip = getenv("RN2_AS_SKIP") != NULL;
@@ -328,8 +335,16 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         nargv[i] = argv[i];
     int nargc = argc;
+    int rc = 1;
 
-    char tmp[] = "/tmp/rn2-as-XXXXXX.s";
+    const char *tmpdir = getenv("TMPDIR");
+    if (!tmpdir || !*tmpdir)
+        tmpdir = "/tmp";
+    char tmp[PATH_MAX];
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s/rn2-as-XXXXXX.s", tmpdir) >= sizeof(tmp)) {
+        fprintf(stderr, "rn2-as: TMPDIR path too long\n");
+        goto out;
+    }
     int made_tmp = 0;
     if (!skip && n_inputs <= 1) {
         FILE *in = stdin;
@@ -337,23 +352,29 @@ int main(int argc, char **argv) {
             in = fopen(argv[input_idx], "r");
             if (!in) {
                 fprintf(stderr, "rn2-as: cannot open %s: %s\n", argv[input_idx], strerror(errno));
-                return 1;
+                goto out;
             }
         }
         int fd = mkstemps(tmp, 2);
         if (fd < 0) {
-            perror("rn2-as: mkstemps");
-            return 1;
+            fprintf(stderr, "rn2-as: cannot create a temporary file in %s: %s\n", tmpdir,
+                    strerror(errno));
+            if (in != stdin)
+                fclose(in);
+            goto out;
         }
-        FILE *out = fdopen(fd, "w");
+        FILE *outf = fdopen(fd, "w");
         unsigned count = 0;
-        if (!out || instrument(in, out, obj, ratio, &count) < 0 || fclose(out) != 0) {
-            fprintf(stderr, "rn2-as: failed to rewrite assembly\n");
-            unlink(tmp);
-            return 1;
-        }
+        int bad = !outf || instrument(in, outf, obj, ratio, &count) < 0;
+        if (outf ? fclose(outf) != 0 : close(fd) != 0)
+            bad = 1;
         if (in != stdin)
             fclose(in);
+        if (bad) {
+            fprintf(stderr, "rn2-as: failed to rewrite assembly\n");
+            unlink(tmp);
+            goto out;
+        }
         made_tmp = 1;
         if (input_idx >= 0)
             nargv[input_idx] = tmp;
@@ -367,7 +388,9 @@ int main(int argc, char **argv) {
     pid_t pid = fork();
     if (pid < 0) {
         perror("rn2-as: fork");
-        return 1;
+        if (made_tmp)
+            unlink(tmp);
+        goto out;
     }
     if (pid == 0) {
         /* __RN2_AS_ACTIVE stays set: if real_as is this program again
@@ -381,7 +404,8 @@ int main(int argc, char **argv) {
         ;
     if (made_tmp && !getenv("RN2_KEEP_ASM"))
         unlink(tmp);
-    if (WIFEXITED(status))
-        return WEXITSTATUS(status);
-    return 1;
+    rc = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+out:
+    free(nargv);
+    return rc;
 }

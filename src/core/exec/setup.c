@@ -99,7 +99,7 @@ void rn2_target_prepare(rn2_target_t *t, int argc, char **argv, const rn2_setup_
             t->argv[i] = rn2_fmt("%.*s%s%s", (int)(hit - s), s, o->cur_input, hit + 2);
             at_at = 1;
         } else {
-            t->argv[i] = s;
+            t->argv[i] = rn2_strdup(s); /* every entry is owned: rn2_target_stop frees */
         }
     }
     t->argv[argc] = NULL;
