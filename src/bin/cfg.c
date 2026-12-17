@@ -166,13 +166,13 @@ int rn2_cfg_build(const rn2_elf_t *e, rn2_blocks_t *out) {
     out->addr = blocks.v;
     out->n = w;
 
-    out->text_lo = UINT64_MAX;
-    out->text_hi = 0;
-    for (int i = 0; i < e->nseg; i++) {
+    out->ntext = 0;
+    for (int i = 0; i < e->nseg && out->ntext < RN2_TRAP_MAX_TEXT; i++) {
         if (!e->seg[i].exec)
             continue;
-        out->text_lo = RN2_MIN(out->text_lo, e->seg[i].vaddr);
-        out->text_hi = RN2_MAX(out->text_hi, e->seg[i].vaddr + e->seg[i].memsz);
+        out->text[out->ntext].lo = e->seg[i].vaddr;
+        out->text[out->ntext].hi = e->seg[i].vaddr + e->seg[i].memsz;
+        out->ntext++;
     }
     return 0;
 }

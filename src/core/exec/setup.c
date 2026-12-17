@@ -137,8 +137,8 @@ void rn2_target_prepare(rn2_target_t *t, int argc, char **argv, const rn2_setup_
         rn2_die("no basic blocks found in %s", prog);
     t->static_bin = elf.is_static;
     t->entry_vaddr = elf.entry;
-    t->text_lo = blocks->text_lo;
-    t->text_hi = blocks->text_hi;
+    t->ntext = blocks->ntext;
+    t->text = blocks->text;
     t->nblocks = blocks->n;
     t->block_addr = blocks->addr;
     t->block_orig = blocks->orig;

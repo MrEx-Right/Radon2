@@ -47,13 +47,21 @@ struct rn2_hello {
  */
 #define RN2_TRAP_MAGIC 0x50415254324E52ull /* "RN2TRAP" */
 
+/* Executable PT_LOAD segments, one range each: they need not be adjacent,
+ * and one mprotect over the hull would fail on an unmapped gap. */
+#define RN2_TRAP_MAX_TEXT 32 /* = PT_LOAD slots of the ELF reader */
+struct rn2_trap_range {
+    uint64_t lo, hi; /* link-time [lo, hi) */
+};
+
 struct rn2_trap_hdr {
     uint64_t magic;
     uint32_t nblocks;
     uint32_t found_count;
     uint64_t entry_vaddr; /* ELF e_entry, to compute the load bias */
-    uint64_t text_lo;     /* link-time range made writable for traps */
-    uint64_t text_hi;
+    uint32_t ntext;       /* ranges made writable for traps */
+    uint32_t reserved;
+    struct rn2_trap_range text[RN2_TRAP_MAX_TEXT];
     uint64_t crash_addr;  /* faulting rip recorded by the crash handler */
     uint32_t crash_sig;
     uint32_t flags;       /* RN2_TRAP_* */

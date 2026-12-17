@@ -35,7 +35,9 @@ typedef struct rn2_target {
     uint32_t nblocks;
     const uint64_t *block_addr;
     const uint8_t *block_orig;
-    uint64_t entry_vaddr, text_lo, text_hi;
+    uint64_t entry_vaddr;
+    uint32_t ntext;
+    const struct rn2_trap_range *text; /* executable segments */
 
     /* runtime state */
     uint8_t *map;

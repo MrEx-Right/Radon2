@@ -138,10 +138,16 @@ HIDDEN int __rn2_trap_setup(char **envp, uint64_t at_entry, uint8_t *map) {
     cov = map;
     bias = at_entry - hdr->entry_vaddr;
 
-    uintptr_t lo = (uintptr_t)(hdr->text_lo + bias) & ~(uintptr_t)4095;
-    uintptr_t hi = ((uintptr_t)(hdr->text_hi + bias) + 4095) & ~(uintptr_t)4095;
-    if (rt_mprotect(lo, hi - lo, 7 /* RWX */) < 0)
+    /* One call per executable segment: a single call over their hull
+     * fails with ENOMEM when unmapped space lies between them. */
+    if (!hdr->ntext || hdr->ntext > RN2_TRAP_MAX_TEXT)
         return -1;
+    for (uint32_t s = 0; s < hdr->ntext; s++) {
+        uintptr_t lo = (uintptr_t)(hdr->text[s].lo + bias) & ~(uintptr_t)4095;
+        uintptr_t hi = ((uintptr_t)(hdr->text[s].hi + bias) + 4095) & ~(uintptr_t)4095;
+        if (hi > lo && rt_mprotect(lo, hi - lo, 7 /* RWX */) < 0)
+            return -1;
+    }
 
     for (uint32_t i = 0; i < nblocks; i++)
         if (!done[i])

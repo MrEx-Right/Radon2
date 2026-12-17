@@ -253,8 +253,8 @@ void rn2_target_start(rn2_target_t *t) {
         t->trap->magic = RN2_TRAP_MAGIC;
         t->trap->nblocks = t->nblocks;
         t->trap->entry_vaddr = t->entry_vaddr;
-        t->trap->text_lo = t->text_lo;
-        t->trap->text_hi = t->text_hi;
+        t->trap->ntext = t->ntext;
+        memcpy(t->trap->text, t->text, (size_t)t->ntext * sizeof(*t->text));
         t->trap->flags = t->trap_flags;
         memcpy(rn2_trap_addrs(t->trap), t->block_addr, (size_t)t->nblocks * 8);
         memcpy(rn2_trap_orig(t->trap), t->block_orig, t->nblocks);

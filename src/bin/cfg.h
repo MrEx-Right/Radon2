@@ -5,13 +5,15 @@
 #include <stdint.h>
 
 #include "bin/elf.h"
+#include "rn2/protocol.h"
 
 typedef struct {
     uint64_t *addr; /* sorted, unique link-time addresses */
     uint8_t *orig;  /* original first byte of each block */
     uint32_t n;
     uint32_t funcs, funcs_unsafe;
-    uint64_t text_lo, text_hi;
+    uint32_t ntext; /* executable PT_LOAD segments */
+    struct rn2_trap_range text[RN2_TRAP_MAX_TEXT];
 } rn2_blocks_t;
 
 /*
