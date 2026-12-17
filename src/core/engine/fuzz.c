@@ -76,15 +76,22 @@ static void free_list(char **v) {
     free(v);
 }
 
-static uint32_t max_id_in(const char *dir) {
-    uint32_t n = 0, best = 0;
+/* Next free id in dir (highest id_N + 1); *found counts the id_ files, which
+ * differs from it when files were removed or added by hand. */
+static uint32_t max_id_in(const char *dir, uint32_t *found) {
+    uint32_t n = 0, best = 0, cnt = 0;
     char **v = list_files(dir, &n);
     for (uint32_t i = 0; i < n; i++) {
         unsigned id;
-        if (sscanf(v[i], "id_%u", &id) == 1 && id + 1 > best)
-            best = id + 1;
+        if (sscanf(v[i], "id_%u", &id) == 1) {
+            cnt++;
+            if (id + 1 > best)
+                best = id + 1;
+        }
     }
     free_list(v);
+    if (found)
+        *found = cnt;
     return best;
 }
 
@@ -194,16 +201,17 @@ static void load_seeds(rn2_t *f) {
             free(p);
         }
         free_list(v);
-        f->next_id = max_id_in(qdir);
+        f->next_id = max_id_in(qdir, NULL);
         free(qdir);
         char *cd = rn2_fmt("%s/crashes", f->out), *hd = rn2_fmt("%s/hangs", f->out);
-        f->next_crash_id = max_id_in(cd);
-        f->next_hang_id = max_id_in(hd);
-        f->unique_crashes = f->next_crash_id;
-        f->unique_hangs = f->next_hang_id;
+        uint32_t ncrash = 0, nhang = 0;
+        f->next_crash_id = max_id_in(cd, &ncrash);
+        f->next_hang_id = max_id_in(hd, &nhang);
+        f->unique_crashes = ncrash;
+        f->unique_hangs = nhang;
         free(cd);
         free(hd);
-        rn2_info("resuming %s: %u queue entries, %u crashes", f->out, f->qn, f->next_crash_id);
+        rn2_info("resuming %s: %u queue entries, %u crashes", f->out, f->qn, ncrash);
         return;
     }
 

@@ -72,6 +72,10 @@ static void redundancy_filters(void) {
     CHECK(!rn2_could_be_arith(10, 100, 1));
     CHECK(rn2_could_be_interest(5, 0x7f, 1, 0));
     CHECK(!rn2_could_be_interest(5, 0x55, 1, 0));
+    /* top byte / top half-word: the shifts must not overflow int (UBSan) */
+    CHECK(rn2_could_be_interest(0x00000005, 0x80000005, 4, 0)); /* -128 in byte 3 */
+    CHECK(rn2_could_be_interest(0x00000005, 0xff800005, 4, 1)); /* -128 as u16 at byte 2 */
+    CHECK(rn2_could_be_interest(0x00000005, 0x80ff0005, 4, 1)); /* swapped */
 }
 
 static void dictionary_file(void) {

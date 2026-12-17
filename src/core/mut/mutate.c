@@ -442,7 +442,7 @@ int rn2_could_be_interest(uint32_t old_val, uint32_t new_val, uint8_t blen, int 
     for (uint8_t i = 0; i < blen; i++)
         for (uint32_t j = 0; j < rn2_n_interesting8; j++) {
             uint32_t tval = (old_val & ~(0xffu << (i * 8))) |
-                            (((uint8_t)rn2_interesting8[j]) << (i * 8));
+                            ((uint32_t)(uint8_t)rn2_interesting8[j] << (i * 8));
             if (new_val == tval)
                 return 1;
         }
@@ -451,12 +451,12 @@ int rn2_could_be_interest(uint32_t old_val, uint32_t new_val, uint8_t blen, int 
     for (uint8_t i = 0; i + 1 < blen; i++)
         for (uint32_t j = 0; j < rn2_n_interesting16; j++) {
             uint32_t tval = (old_val & ~(0xffffu << (i * 8))) |
-                            (((uint16_t)rn2_interesting16[j]) << (i * 8));
+                            ((uint32_t)(uint16_t)rn2_interesting16[j] << (i * 8));
             if (new_val == tval)
                 return 1;
             if (blen > 2) {
                 tval = (old_val & ~(0xffffu << (i * 8))) |
-                       (swap16((uint16_t)rn2_interesting16[j]) << (i * 8));
+                       ((uint32_t)swap16((uint16_t)rn2_interesting16[j]) << (i * 8));
                 if (new_val == tval)
                     return 1;
             }

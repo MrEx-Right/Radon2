@@ -74,7 +74,7 @@ void rn2_sync(rn2_t *f) {
             size_t len = 0;
             uint8_t *data = rn2_read_file(p, &len, RN2_MAX_INPUT);
             free(p);
-            if (data && len) {
+            if (data) { /* an empty input is a valid find too */
                 rn2_fault_t fault = rn2_target_run(&f->t, data, (uint32_t)len, f->timeout_ms);
                 if (fault != RN2_FAULT_ERROR)
                     rn2_save_if_interesting(f, data, (uint32_t)len, fault, op);
