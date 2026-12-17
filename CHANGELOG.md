@@ -3,7 +3,7 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.0.2] - 2026-12-17
 ### Fixed
 
 **Binary mode (`-B`)**
