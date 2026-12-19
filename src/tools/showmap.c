@@ -64,6 +64,7 @@ static rn2_fault_t run_file(rn2_runner_t *r, const char *path, const char *out, 
 }
 
 int main(int argc, char **argv) {
+    rn2_std_fds();
     rn2_runner_t r = {0};
     const char *in = NULL, *out = NULL;
     int count_only = 0, c;

@@ -193,6 +193,13 @@ rn2_avx2_hash:
 	.p2align 4
 rn2_cpu_has_avx2:
 	pushq	%rbx
+	/* Leaf 7 must exist: above the maximum basic leaf, Intel returns the
+	 * data of the highest leaf instead of zeros. */
+	xorl	%eax, %eax
+	xorl	%ecx, %ecx
+	cpuid
+	cmpl	$7, %eax
+	jb	.Lcpu_no
 	movl	$1, %eax
 	xorl	%ecx, %ecx
 	cpuid

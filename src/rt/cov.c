@@ -68,18 +68,18 @@ __attribute__((constructor(101))) static void rn2_ctor(int argc, char **argv,
         envp = environ;
     else if (!envp)
         return;
-    const char *id = rt_getenv(envp, RN2_ENV_SHM);
-    if (!id)
-        return;
-    uint8_t *map = rt_shmat((int)rt_atol(id));
+    int shm = rt_shm_id(rt_getenv(envp, RN2_ENV_SHM));
+    if (shm < 0)
+        return; /* not under rn2 (an empty or garbled id is no id) */
+    uint8_t *map = rt_shmat(shm);
     if (!map)
         rt_exit(1);
     __rn2_area_ptr = map;
     under_rn2 = 1;
 
-    const char *tc = rt_getenv(envp, RN2_ENV_TC_SHM);
-    if (tc)
-        tc_shm = rt_shmat((int)rt_atol(tc));
+    int tc = rt_shm_id(rt_getenv(envp, RN2_ENV_TC_SHM));
+    if (tc >= 0)
+        tc_shm = rt_shmat(tc);
     if (tc_shm)
         __rn2_fuzz_ptr = tc_shm + RN2_TC_HDR;
 

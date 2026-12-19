@@ -123,6 +123,23 @@ uint64_t rn2_now_us(void) {
 
 uint64_t rn2_now_ms(void) { return rn2_now_us() / 1000; }
 
+void rn2_std_fds(void) {
+    /* Started with 0, 1 or 2 closed (0<&- in scripts, some service
+     * managers): the next open() would take that slot, and log lines or the
+     * target's stdin would land in whatever file got it. */
+    for (;;) {
+        int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (fd < 0)
+            return;
+        if (fd > 2) {
+            close(fd);
+            return;
+        }
+        /* a standard descriptor must survive exec */
+        fcntl(fd, F_SETFD, 0);
+    }
+}
+
 int rn2_mkdir_p(const char *path) {
     char buf[4096];
     if (!path || !*path) {

@@ -321,6 +321,7 @@ static int run_jobs(opts_t *o) {
 /* ----------------------------------------------------------------- main -- */
 
 int main(int argc, char **argv) {
+    rn2_std_fds();
     for (int i = 1; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-v")) {
             printf("rn2 %s\n", RN2_VERSION);

@@ -14,10 +14,10 @@ HIDDEN void __rn2_blob_main(uint64_t *sp) {
     long argc = (long)sp[0];
     char **envp = (char **)(sp + 1 + argc + 1);
 
-    const char *id = rt_getenv(envp, RN2_ENV_SHM);
-    if (!id)
-        return;
-    uint8_t *map = rt_shmat((int)rt_atol(id));
+    int shm = rt_shm_id(rt_getenv(envp, RN2_ENV_SHM));
+    if (shm < 0)
+        return; /* not under rn2 (an empty or garbled id is no id) */
+    uint8_t *map = rt_shmat(shm);
     if (!map)
         rt_exit(1);
 

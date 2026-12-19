@@ -48,6 +48,7 @@ static int by_rarity(const void *a, const void *b) {
 }
 
 int main(int argc, char **argv) {
+    rn2_std_fds();
     rn2_runner_t r = {0};
     const char *in = NULL, *out = NULL;
     int crashes_only = 0, c;
@@ -87,7 +88,7 @@ int main(int argc, char **argv) {
             continue;
         char *p = rn2_fmt("%s/%s", in, de->d_name);
         struct stat st;
-        if (stat(p, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
+        if (stat(p, &st) == 0 && S_ISREG(st.st_mode) &&
             st.st_size <= RN2_MAX_INPUT) {
             if (nf == cap) {
                 cap = cap ? cap * 2 : 256;

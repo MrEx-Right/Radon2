@@ -31,6 +31,10 @@ __attribute__((format(printf, 1, 2))) char *rn2_fmt(const char *fmt, ...);
 uint64_t rn2_now_us(void);
 uint64_t rn2_now_ms(void);
 
+/* Make sure descriptors 0-2 are open (on /dev/null if they were closed).
+ * Call first thing in main(). */
+void rn2_std_fds(void);
+
 int rn2_mkdir_p(const char *path);
 int rn2_is_dir(const char *path);
 int rn2_is_file(const char *path); /* regular file */
@@ -48,9 +52,13 @@ int rn2_free_cpus(int *out, int max);
 /* Bind the calling process (and future children) to one CPU. 0 on success. */
 int rn2_pin_cpu(int cpu);
 
+/* Smallest power of two >= v; values above 2^31 saturate at 2^31 (the next
+ * one does not fit, and 1u << 32 is undefined: x86 would give 1). */
 static inline uint32_t rn2_next_pow2(uint32_t v) {
     if (v <= 1)
         return 1;
+    if (v > (1u << 31))
+        return 1u << 31;
     return 1u << (32 - __builtin_clz(v - 1));
 }
 

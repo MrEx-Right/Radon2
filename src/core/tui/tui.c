@@ -154,7 +154,7 @@ static void since(char *buf, size_t cap, uint64_t now, uint64_t t) {
     if (!t)
         snprintf(buf, cap, "none yet");
     else
-        rn2_fmt_duration(buf, cap, now - t);
+        rn2_fmt_duration(buf, cap, now > t ? now - t : 0); /* -j: a worker may stamp after "now" */
 }
 
 static void flush_frame(void) {

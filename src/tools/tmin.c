@@ -52,6 +52,7 @@ static int keeps(tmin_t *m, const uint8_t *buf, uint32_t len) {
 }
 
 int main(int argc, char **argv) {
+    rn2_std_fds();
     tmin_t m;
     memset(&m, 0, sizeof(m));
     const char *in = NULL, *out = NULL;
