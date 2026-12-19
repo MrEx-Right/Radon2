@@ -81,7 +81,7 @@ echo "  work dir: $W"
 # ------------------------------------------------------------- toolchain --
 if scenario version; then
     v=$(rn2 --version)
-    [[ $v == "rn2 2.0.2"* ]] && ok || bad "unexpected version '$v'"
+    [[ $v == "rn2 2.0.3"* ]] && ok || bad "unexpected version '$v'"
 fi
 
 if scenario switch-jumptable; then

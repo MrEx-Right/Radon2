@@ -8,7 +8,7 @@
 
   <p>
     <a href="https://github.com/MrEx-Right/Radon2/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MrEx-Right/Radon2/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0d1117" alt="CI"></a>
-    <img src="https://img.shields.io/badge/version-2.0.2-4ade80?style=flat-square&labelColor=0d1117" alt="Version 2.0.2">
+    <img src="https://img.shields.io/badge/version-2.0.3-4ade80?style=flat-square&labelColor=0d1117" alt="Version 2.0.3">
     <img src="https://img.shields.io/badge/license-GPLv3-22d3ee?style=flat-square&labelColor=0d1117" alt="License GPLv3">
     <img src="https://img.shields.io/badge/C_%2B_x86--64_ASM-no_Go%2C_no_deps-f59e0b?style=flat-square&labelColor=0d1117" alt="C + x86-64 assembly">
     <img src="https://img.shields.io/badge/platform-Linux_x86--64-64748b?style=flat-square&labelColor=0d1117" alt="Linux x86-64">
