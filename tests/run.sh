@@ -589,6 +589,64 @@ if scenario binary-hang && [ -x "$W/b-hang-dyn" ]; then
     [ $RC -eq 0 ] && [ "$(hangs)" -ge 1 ] && ok || bad "hang not recorded"
 fi
 
+gcc -O1 -shared -fPIC "$SRC/ctor_env.c" -o "$W/libctor_env.so" 2>>"$W/b-build.log" &&
+    gcc -O1 "$SRC/ctor_env_main.c" -Wl,--no-as-needed -L"$W" -lctor_env -Wl,-rpath,"$W" \
+        -o "$W/b-ctor-env" 2>>"$W/b-build.log" || true
+gcc -O1 "$SRC/step.c" -o "$W/b-step" 2>>"$W/b-build.log" || true
+gcc "$SRC/overlap.S" -o "$W/b-overlap" 2>>"$W/b-build.log" || true
+gcc -O1 "$SRC/needstdin.c" -o "$W/b-needstdin" 2>>"$W/b-build.log" || true
+gcc -O1 "$SRC/crashgate.c" -o "$W/b-crashgate" 2>>"$W/b-build.log" || true
+
+if scenario binary-ctor-environ && [ -x "$W/b-ctor-env" ]; then
+    # A library constructor ran setenv/unsetenv before the preload runtime.
+    printf EV >"$W/ctorenv.in"
+    LOG=$W/ctorenv.log
+    timeout 60 rn2-showmap -B -i "$W/ctorenv.in" -o "$W/ctorenv.map" -- "$W/b-ctor-env" >"$LOG" 2>&1
+    grep -q CRASH "$LOG" && ! grep -q FATAL "$LOG" && ok || bad "runtime did not start under an edited environ"
+fi
+
+if scenario binary-single-step && [ -x "$W/b-step" ]; then
+    seeds "$W/in-step" S
+    LOG=$W/step.log
+    timeout 60 rn2 -B -V 1 -i "$W/in-step" -o "$W/out-step" -- "$W/b-step" >"$LOG" 2>&1
+    grep -q "crashes the target (sig_05" "$LOG" && ok || bad "single-step trap not reported as SIGTRAP"
+fi
+
+if scenario binary-overlapping-symbol && [ -x "$W/b-overlap" ]; then
+    printf x >"$W/overlap.in"
+    LOG=$W/overlap.log
+    timeout 60 rn2-showmap -B -e 9 -i "$W/overlap.in" -o "$W/overlap.map" -- "$W/b-overlap" >"$LOG" 2>&1
+    grep -q CRASH "$LOG" && bad "a trap was planted inside an instruction" || ok
+fi
+
+if scenario tools-closed-stdin && [ -x "$W/b-needstdin" ]; then
+    printf x >"$W/needstdin.in"
+    LOG=$W/needstdin.log
+    : >"$LOG"
+    good=1
+    rn2-showmap -B -i "$W/needstdin.in" -o "$W/needstdin.map" -- "$W/b-needstdin" 0<&- >>"$LOG" 2>&1
+    grep -q CRASH "$LOG" && good=0
+    # ~200 inherited descriptors: the fork server pipes land on 198/199
+    (for i in $(seq 3 197); do eval "exec $i</dev/null"; done
+        timeout 30 rn2-showmap -B -i "$W/needstdin.in" -o "$W/needstdin.map" -- "$W/b-needstdin") >>"$LOG" 2>&1
+    grep -q "CRASH\|TIMEOUT\|FATAL" "$LOG" && good=0
+    [ $good = 1 ] && ok || bad "target did not get its input on fd 0"
+fi
+
+if scenario binary-crash-keeps-traps && [ -x "$W/b-crashgate" ]; then
+    # A crashing seed must not take the blocks it reached away from the
+    # good seed behind it: same edge count with or without the crash seed.
+    edges() { sed -n 's/.*seeds ok.*, \([0-9]*\) edges.*/\1/p' "$1"; }
+    seeds "$W/in-cg1" AA GK
+    seeds "$W/in-cg2" AA GX GK
+    LOG=$W/cg.log
+    timeout 60 rn2 -B -V 1 -i "$W/in-cg1" -o "$W/out-cg1" -- "$W/b-crashgate" >"$W/cg1.log" 2>&1
+    timeout 60 rn2 -B -V 1 -i "$W/in-cg2" -o "$W/out-cg2" -- "$W/b-crashgate" >"$W/cg2.log" 2>&1
+    cat "$W/cg1.log" "$W/cg2.log" >"$LOG"
+    e1=$(edges "$W/cg1.log") e2=$(edges "$W/cg2.log")
+    [ -n "$e1" ] && [ "$e1" = "$e2" ] && ok || bad "edges without crash seed '$e1', with '$e2'"
+fi
+
 if scenario binary-refuses-instrumented; then
     LOG=$W/refuse.log
     seeds "$W/in-ref" a

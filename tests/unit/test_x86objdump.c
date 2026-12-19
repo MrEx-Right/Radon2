@@ -129,6 +129,19 @@ static void check_file(const char *path) {
                 n--;
                 continue;
             }
+            /* Same for VEX / EVEX behind 66/F2/F3/F0 or REX: #UD on real
+             * hardware, so only data (constant tables in .text) looks so. */
+            if (k > 0 && k < avail && (code[k] == 0xc4 || code[k] == 0xc5 || code[k] == 0x62)) {
+                int simd = 0;
+                for (size_t q = 0; q < k; q++)
+                    if (code[q] == 0x66 || code[q] == 0xf0 || code[q] == 0xf2 ||
+                        code[q] == 0xf3 || (code[q] & 0xf0) == 0x40)
+                        simd = 1;
+                if (simd) {
+                    n--;
+                    continue;
+                }
+            }
             if (strstr(mn, "jmpw") || strstr(mn, "callw") || (mn[0] == 'j' && strstr(mn, "w ") &&
                                                                 code[0] == 0x66)) {
                 n--; /* 66-prefixed near branch: vendor-dependent, rejected on purpose */

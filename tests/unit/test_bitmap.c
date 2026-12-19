@@ -2,6 +2,7 @@
 
 #include "core/cov/bitmap.h"
 #include "core/mut/rng.h"
+#include "core/util/util.h"
 #include "t.h"
 
 static rn2_rng_t R;
@@ -111,6 +112,14 @@ static void simplify_and_minimize(void) {
     CHECK(bits[0] == 0x08 && bits[15] == 0x80);
 }
 
+static void next_pow2_saturates(void) {
+    CHECK_EQ(rn2_next_pow2(0), 1u, "%u");
+    CHECK_EQ(rn2_next_pow2(3), 4u, "%u");
+    CHECK_EQ(rn2_next_pow2(1u << 31), 1u << 31, "%u");
+    CHECK_EQ(rn2_next_pow2((1u << 31) + 1), 1u << 31, "%u");
+    CHECK_EQ(rn2_next_pow2(UINT32_MAX), 1u << 31, "%u");
+}
+
 int main(void) {
     rn2_bitmap_init();
     rn2_rng_seed(&R, 4242);
@@ -119,5 +128,6 @@ int main(void) {
     RUN(hash_is_position_keyed);
     RUN(next_nonzero);
     RUN(simplify_and_minimize);
+    RUN(next_pow2_saturates);
     return t_done(rn2_bitmap_uses_avx2() ? "bitmap/avx2" : "bitmap/scalar");
 }
