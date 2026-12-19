@@ -109,6 +109,7 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
     rn2_x86_insn_t ins = {0, RN2_X86_NORMAL, 0};
     size_t i = 0;
     int opsize = 0, adsize = 0, repne = 0, rexw = 0, rexb = 0, last_rex = 0, rex2 = 0, m0 = 0;
+    int simd_pfx = 0; /* 66, F2, F3 or F0 seen: #UD in front of VEX / EVEX */
 
     if (avail > 15)
         avail = 15;
@@ -126,6 +127,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
                 adsize = 1;
             else if (b == 0xf2)
                 repne = 1;
+            if (b == 0x66 || b == 0xf0 || b == 0xf2 || b == 0xf3)
+                simd_pfx = 1;
             rexw = rexb = last_rex = 0;
             i++;
         } else if ((b & 0xf0) == 0x40) {
@@ -229,6 +232,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
             }
         }
     } else if (op == 0xc4 || op == 0xc5) { /* VEX */
+        if (simd_pfx || last_rex)
+            return 0; /* the CPU raises #UD: data, not code */
         int map = 1;
         if (op == 0xc5) {
             if (i + 1 > avail)
@@ -252,6 +257,8 @@ int rn2_x86_decode(const uint8_t *c, size_t avail, rn2_x86_insn_t *out) {
                 imm = 1;
         }
     } else if (op == 0x62) { /* EVEX */
+        if (simd_pfx || last_rex)
+            return 0; /* #UD, as for VEX */
         if (i + 3 > avail)
             return 0;
         int map = c[i] & 7;

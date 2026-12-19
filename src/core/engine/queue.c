@@ -112,6 +112,11 @@ static rn2_fault_t calibrate_impl(rn2_t *f, rn2_entry_t *e, const uint8_t *buf, 
     uint64_t elapsed = rn2_now_us() - t0;
     f->stage = old_stage;
 
+    /* Binary mode: a seed that crashes or hangs is not queued; keep the
+     * blocks it reached armed for the next seed (see save_if_interesting). */
+    if (f->binary_mode && fault != RN2_FAULT_NONE && f->t.trap)
+        f->t.trap->found_count = 0;
+
     if (!done) {
         e->cal_failed = 1;
         return fault == RN2_FAULT_NONE ? RN2_FAULT_ERROR : fault;

@@ -279,6 +279,14 @@ static void save_crash_file(rn2_t *f, const uint8_t *buf, uint32_t len, const ch
     free(p);
 }
 
+/* Shortest first; stable for equal lengths (queue position breaks ties). */
+static int cmp_entry_len(const void *a, const void *b) {
+    const rn2_entry_t *x = *(rn2_entry_t *const *)a, *y = *(rn2_entry_t *const *)b;
+    if (x->len != y->len)
+        return x->len < y->len ? -1 : 1;
+    return x->id < y->id ? -1 : x->id > y->id;
+}
+
 static void dry_run(rn2_t *f) {
     uint32_t good = 0;
     uint64_t max_us = 0, sum_us = 0;
@@ -288,8 +296,17 @@ static void dry_run(rn2_t *f) {
     f->cur_id = 0;
     f->cur_depth = 0;
 
+    /* Binary mode reports each block once, to the first seed that reaches
+     * it. Run the smallest seeds first so the cheap ones get the credit
+     * (and the favored flag) rather than a big seed covering the same path;
+     * source mode sees full traces and keeps the queue order. */
+    rn2_entry_t **order = rn2_alloc((f->qn ? f->qn : 1) * sizeof(*order));
+    memcpy(order, f->q, f->qn * sizeof(*order));
+    if (f->binary_mode)
+        qsort(order, f->qn, sizeof(*order), cmp_entry_len);
+
     for (uint32_t i = 0; i < f->qn && !f->stop; i++) {
-        rn2_entry_t *e = f->q[i];
+        rn2_entry_t *e = order[i];
         if (!rn2_entry_load(e, f->in_buf)) {
             rn2_warn("cannot read %s", e->path);
             e->cal_failed = 1;
@@ -322,6 +339,7 @@ static void dry_run(rn2_t *f) {
             rn2_die("fork server failed while running seed %s", base);
         }
     }
+    free(order);
     if (f->stop)
         return;
     if (!good)
@@ -386,7 +404,8 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
             rn2_classify(map, f->map_size);
         uint32_t ck = rn2_hash_map(map, f->map_size);
         f->last_cksum = ck;
-        f->n_fuzz[ck % RN2_N_FUZZ_SIZE]++;
+        if (f->n_fuzz[ck % RN2_N_FUZZ_SIZE] < UINT32_MAX) /* saturate, never wrap to 0 */
+            f->n_fuzz[ck % RN2_N_FUZZ_SIZE]++;
         int nb = rn2_has_new_bits(f->virgin, map, f->map_size);
         if (!nb)
             return 0;
@@ -396,58 +415,50 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
         return 1;
     }
 
-    /* One-shot traps: blocks seen here are gone for good, whatever happens
-     * to this input, so they must be accounted for now. */
-    int nb_bin = f->binary_mode ? rn2_has_new_bits(f->virgin, map, f->map_size) : 0;
+    /* Binary mode: the blocks this child reached are only on the fork
+     * server's "found" list so far, still armed in the server itself. A
+     * crash or hang never enters the queue, so drop the list: the traps stay
+     * for the first input that reaches those blocks and finishes (it is the
+     * one worth queueing). The coverage of a crash or hang therefore does
+     * not count as seen. */
+    if (f->binary_mode && f->t.trap)
+        f->t.trap->found_count = 0;
 
     if (fault == RN2_FAULT_TMOUT) {
         f->total_tmouts++;
-        uint8_t *trace = NULL; /* binary mode: blocks this input revealed */
-        if (f->binary_mode) {
-            if (nb_bin) {
-                trace = rn2_alloc(f->map_size);
-                memcpy(trace, map, f->map_size);
-            } else if (!rn2_count_bytes(map, f->map_size) && f->unique_hangs) {
-                return 0;
-            }
-        } else {
+        if (!f->binary_mode) {
             rn2_classify(map, f->map_size);
             rn2_simplify(map, f->map_size);
-            if (!rn2_has_new_bits(f->virgin_tmout, map, f->map_size))
-                return 0;
         }
+        /* binary mode: the trace still has every armed block it reached,
+         * so the same hang keeps showing the same blocks; dedup on that. */
+        if (!rn2_has_new_bits(f->virgin_tmout, map, f->map_size) &&
+            (!f->binary_mode || f->unique_hangs))
+            return 0;
         if (f->hang_timeout_ms > f->timeout_ms) {
             rn2_fault_t again = rn2_target_run(&f->t, buf, len, f->hang_timeout_ms);
-            if (f->binary_mode) {
-                int nb2 = rn2_has_new_bits(f->virgin, map, f->map_size);
-                if (nb2 > nb_bin)
-                    nb_bin = nb2;
-                if (nb2 && !trace) {
-                    trace = rn2_alloc(f->map_size);
-                    memset(trace, 0, f->map_size);
-                }
-                if (trace)
-                    for (uint32_t i = 0; i < f->map_size; i++)
-                        trace[i] |= map[i];
-            }
             if (again == RN2_FAULT_CRASH) {
-                free(trace);
+                if (f->binary_mode && f->t.trap)
+                    f->t.trap->found_count = 0;
                 fault = RN2_FAULT_CRASH;
                 goto crash;
             }
-            if (again != RN2_FAULT_TMOUT) {
-                /* Slow but finite. In binary mode it may be the only input
-                 * that ever reaches the blocks it untrapped: keep it. */
-                if (trace) {
-                    memcpy(f->first_trace, trace, f->map_size);
-                    free(trace);
-                    add_entry(f, buf, len, op, nb_bin, f->hang_timeout_ms);
-                    return 1;
-                }
-                return 0;
+            if (again == RN2_FAULT_NONE && f->binary_mode) {
+                /* Slow but finite. In binary mode its blocks are now
+                 * untrapped for good: it may be the only input that ever
+                 * reports them, so queue it like any other. */
+                int nb = rn2_has_new_bits(f->virgin, map, f->map_size);
+                if (!nb)
+                    return 0;
+                memcpy(f->first_trace, map, f->map_size);
+                add_entry(f, buf, len, op, nb, f->hang_timeout_ms);
+                return 1;
             }
+            if (again != RN2_FAULT_TMOUT)
+                return 0;
+            if (f->binary_mode && f->t.trap)
+                f->t.trap->found_count = 0;
         }
-        free(trace);
         char *p = rn2_fmt("%s/hangs/id_%06u,src_%06u,op_%s", f->out, f->next_hang_id++, f->cur_id, op);
         if (rn2_write_file(p, buf, len) < 0)
             rn2_pdie("cannot write %s", p);

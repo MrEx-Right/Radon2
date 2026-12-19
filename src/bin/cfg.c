@@ -24,7 +24,8 @@ static int cmp_u64(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-static int is_func_start(const rn2_func_t *f, uint32_t n, uint64_t a) {
+/* First function starting at or after a (n if none). */
+static uint32_t lower_bound(const rn2_func_t *f, uint32_t n, uint64_t a) {
     uint32_t lo = 0, hi = n;
     while (lo < hi) {
         uint32_t mid = (lo + hi) / 2;
@@ -33,7 +34,13 @@ static int is_func_start(const rn2_func_t *f, uint32_t n, uint64_t a) {
         else
             hi = mid;
     }
-    return lo < n && f[lo].start == a;
+    return lo;
+}
+
+/* a starts a function that may carry traps. */
+static int is_func_start(const rn2_func_t *f, const uint8_t *bad, uint32_t n, uint64_t a) {
+    uint32_t i = lower_bound(f, n, a);
+    return i < n && f[i].start == a && !bad[i];
 }
 
 typedef struct {
@@ -84,11 +91,29 @@ int rn2_cfg_build(const rn2_elf_t *e, rn2_blocks_t *out) {
     uint8_t *is_start = NULL;
     int entry_covered = 0;
 
+    /* A function (symbol or FDE) that starts inside an instruction of a
+     * function that decodes cleanly is bogus or deliberately overlapping:
+     * a trap at its start would land in the middle of the other function's
+     * instruction (an immediate, a displacement) and corrupt it. */
+    uint8_t *bad = rn2_alloc(nf ? nf : 1);
+    for (uint32_t fi = 0; fi < nf; fi++) {
+        uint64_t start = f[fi].start, size = f[fi].size;
+        if (sweep(e, start, size, &ins, &icap, &is_start, &scap) < 0)
+            continue;
+        for (uint32_t j = fi + 1; j < nf && f[j].start - start < size; j++)
+            if (f[j].start > start && !is_start[f[j].start - start])
+                bad[j] = 1;
+    }
+
     for (uint32_t fi = 0; fi < nf; fi++) {
         uint64_t start = f[fi].start, size = f[fi].size, end = start + size;
         out->funcs++;
         if (e->entry >= start && e->entry < end)
             entry_covered = 1;
+        if (bad[fi]) {
+            out->funcs_unsafe++;
+            continue;
+        }
 
         int n = sweep(e, start, size, &ins, &icap, &is_start, &scap);
         if (n < 0) {
@@ -112,7 +137,7 @@ int rn2_cfg_build(const rn2_elf_t *e, rn2_blocks_t *out) {
                 if (t >= start && t < end) {
                     if (is_start[t - start])
                         push(&blocks, t);
-                } else if (is_func_start(f, nf, t)) {
+                } else if (is_func_start(f, bad, nf, t)) {
                     push(&blocks, t);
                 }
                 if (kind == RN2_X86_JCC && next < end)
@@ -141,6 +166,7 @@ int rn2_cfg_build(const rn2_elf_t *e, rn2_blocks_t *out) {
 
     free(ins);
     free(is_start);
+    free(bad);
     free(f);
 
     if (blocks.n) {

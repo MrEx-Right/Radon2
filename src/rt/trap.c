@@ -58,16 +58,23 @@ static void on_trap(int sig, void *info, void *ucv) {
     uint64_t *rip = (uint64_t *)((char *)ucv + UC_RIP_OFF);
     uint64_t at = *rip - 1;
     long id = find_block(at - bias);
+    if (id < 0) {
+        /* Not one of ours (single step, kill, the target's own int3): let
+         * the target die of it. Do not look at rip - 1 first: it may be on
+         * an unmapped page, and faulting here would report a SIGSEGV. */
+        set_default(sig);
+        rt_kill(rt_getpid(), sig);
+        return;
+    }
+    /* A block address: inside a text segment made RWX at setup. */
     uint8_t now = *(volatile uint8_t *)at;
-    if (id >= 0 && now != 0xCC && now == orig[id] && orig[id] != 0xCC &&
-        si_code(info) == SI_KERNEL) {
+    if (now != 0xCC && now == orig[id] && orig[id] != 0xCC && si_code(info) == SI_KERNEL) {
         /* Two threads hit the same fresh trap; the other one already put the
          * original byte back. Just run the real instruction. */
         *rip = at;
         return;
     }
-    if (id < 0 || now != 0xCC || orig[id] == 0xCC) {
-        /* Not one of ours: let the target die of its own int3. */
+    if (now != 0xCC || orig[id] == 0xCC) {
         set_default(sig);
         rt_kill(rt_getpid(), sig);
         return;
@@ -123,16 +130,34 @@ HIDDEN void __rn2_trap_before_fork(void) {
 }
 
 HIDDEN int __rn2_trap_setup(char **envp, uint64_t at_entry, uint8_t *map) {
-    const char *id = rt_getenv(envp, RN2_ENV_TRAP_SHM);
-    if (!id || !map)
+    int shm = rt_shm_id(rt_getenv(envp, RN2_ENV_TRAP_SHM));
+    if (shm < 0 || !map)
         return -1;
-    hdr = rt_shmat((int)rt_atol(id));
+    hdr = rt_shmat(shm);
     if (!hdr || hdr->magic != RN2_TRAP_MAGIC)
         return -1;
 
+    /* Every forked child keeps the shared table writable, and a target with
+     * a wild write can scribble on it. The fork server writes to the
+     * addresses it holds, so it takes a private, read-only copy of
+     * everything it trusts: a corrupted table can no longer make it write
+     * anywhere else. done/found/flags stay shared; found ids are range
+     * checked, and a corrupted done entry only re-arms a valid block. */
     nblocks = hdr->nblocks;
-    addrs = rn2_trap_addrs(hdr);
-    orig = rn2_trap_orig(hdr);
+    size_t priv = ((size_t)nblocks * 9 + 4095) & ~(size_t)4095;
+    uint8_t *copy = rt_mmap_anon(priv ? priv : 4096);
+    if (!copy)
+        return -1;
+    const uint64_t *sh_addrs = rn2_trap_addrs(hdr);
+    const uint8_t *sh_orig = rn2_trap_orig(hdr);
+    addrs = (uint64_t *)copy;
+    orig = copy + (size_t)nblocks * 8;
+    for (uint32_t i = 0; i < nblocks; i++) {
+        addrs[i] = sh_addrs[i];
+        orig[i] = sh_orig[i];
+    }
+    if (priv)
+        rt_mprotect((uintptr_t)copy, priv, 1 /* PROT_READ */);
     done = rn2_trap_done(hdr);
     found = rn2_trap_found(hdr);
     cov = map;
@@ -140,9 +165,10 @@ HIDDEN int __rn2_trap_setup(char **envp, uint64_t at_entry, uint8_t *map) {
 
     /* One call per executable segment: a single call over their hull
      * fails with ENOMEM when unmapped space lies between them. */
-    if (!hdr->ntext || hdr->ntext > RN2_TRAP_MAX_TEXT)
+    uint32_t ntext = hdr->ntext;
+    if (!ntext || ntext > RN2_TRAP_MAX_TEXT)
         return -1;
-    for (uint32_t s = 0; s < hdr->ntext; s++) {
+    for (uint32_t s = 0; s < ntext; s++) {
         uintptr_t lo = (uintptr_t)(hdr->text[s].lo + bias) & ~(uintptr_t)4095;
         uintptr_t hi = ((uintptr_t)(hdr->text[s].hi + bias) + 4095) & ~(uintptr_t)4095;
         if (hi > lo && rt_mprotect(lo, hi - lo, 7 /* RWX */) < 0)

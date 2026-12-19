@@ -84,13 +84,26 @@ static void child_setup_and_exec(rn2_target_t *t, int ctl_r, int st_w) {
         setrlimit(RLIMIT_AS, &rl);
     }
 
-    if (dup2(ctl_r, RN2_FS_CTL_FD) < 0 || dup2(st_w, RN2_FS_ST_FD) < 0)
+    /* Any of ctl_r, st_w and the input may already sit on 0, 198 or 199
+     * (many inherited descriptors): dup2 onto itself keeps FD_CLOEXEC, and
+     * an early dup2 can overwrite a source still needed. Move all of them
+     * above the fixed slots first; F_DUPFD copies drop FD_CLOEXEC. */
+    int nul0 = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (nul0 < 0)
         _exit(126);
-
-    int nul = open("/dev/null", O_RDWR);
-    if (nul < 0)
+    int nul = fcntl(nul0, F_DUPFD, RN2_FS_ST_FD + 1);
+    int in = fcntl(t->cur_input ? nul0 : t->input_fd, F_DUPFD, RN2_FS_ST_FD + 1);
+    ctl_r = fcntl(ctl_r, F_DUPFD, RN2_FS_ST_FD + 1);
+    st_w = fcntl(st_w, F_DUPFD, RN2_FS_ST_FD + 1);
+    if (nul < 0 || in < 0 || ctl_r < 0 || st_w < 0)
         _exit(126);
-    dup2(t->cur_input ? nul : t->input_fd, 0);
+    if (nul0 > 2)
+        close(nul0);
+    if (dup2(ctl_r, RN2_FS_CTL_FD) < 0 || dup2(st_w, RN2_FS_ST_FD) < 0 || dup2(in, 0) < 0)
+        _exit(126);
+    close(ctl_r);
+    close(st_w);
+    close(in);
     if (!t->debug_child) {
         dup2(nul, 1);
         dup2(nul, 2);
@@ -238,6 +251,23 @@ static void check_input_file(rn2_target_t *t) {
         t->input_len = UINT32_MAX; /* grew behind our back: truncate after writing */
 }
 
+/* (Re)write everything the fork server reads from the trap table at start-up.
+ * Children can write to the shared segment, so a restart after a crash of
+ * the server must not trust what is there. done[] (blocks already seen) is
+ * campaign state and is kept. */
+static void write_trap_table(rn2_target_t *t) {
+    struct rn2_trap_hdr *h = t->trap;
+    h->magic = RN2_TRAP_MAGIC;
+    h->nblocks = t->nblocks;
+    h->found_count = 0;
+    h->entry_vaddr = t->entry_vaddr;
+    h->ntext = t->ntext;
+    memcpy(h->text, t->text, (size_t)t->ntext * sizeof(*t->text));
+    h->flags = t->trap_flags;
+    memcpy(rn2_trap_addrs(h), t->block_addr, (size_t)t->nblocks * 8);
+    memcpy(rn2_trap_orig(h), t->block_orig, t->nblocks);
+}
+
 void rn2_target_start(rn2_target_t *t) {
     signal(SIGPIPE, SIG_IGN);
 
@@ -250,14 +280,7 @@ void rn2_target_start(rn2_target_t *t) {
         uint64_t sz = rn2_trap_shm_size(t->nblocks);
         t->trap_shm = shm_create(sz, (void **)&t->trap);
         memset(t->trap, 0, sz);
-        t->trap->magic = RN2_TRAP_MAGIC;
-        t->trap->nblocks = t->nblocks;
-        t->trap->entry_vaddr = t->entry_vaddr;
-        t->trap->ntext = t->ntext;
-        memcpy(t->trap->text, t->text, (size_t)t->ntext * sizeof(*t->text));
-        t->trap->flags = t->trap_flags;
-        memcpy(rn2_trap_addrs(t->trap), t->block_addr, (size_t)t->nblocks * 8);
-        memcpy(rn2_trap_orig(t->trap), t->block_orig, t->nblocks);
+        write_trap_table(t);
     }
 
     if (t->input_fd <= 0) {
@@ -295,7 +318,7 @@ static void restart(rn2_target_t *t) {
                 "    Try the target by hand (rn2-showmap -d) to see why.",
                 MAX_FAILED_RESTARTS);
     if (t->trap) /* blocks the dead server never processed will simply trap again */
-        t->trap->found_count = 0;
+        write_trap_table(t);
     spawn(t);
 }
 

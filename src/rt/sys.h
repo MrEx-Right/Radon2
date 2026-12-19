@@ -115,7 +115,18 @@ static inline long rt_atol(const char *s) {
     return neg ? -v : v;
 }
 
-/* Locate the auxiliary vector that follows envp on the initial stack. */
+/* Shared memory id from the environment: digits only. An empty or garbled
+ * value must not turn into id 0, a valid segment of someone else. */
+static inline int rt_shm_id(const char *s) {
+    if (!s || *s < '0' || *s > '9')
+        return -1;
+    long v = rt_atol(s);
+    return v > 0x7fffffffL ? -1 : (int)v;
+}
+
+/* Locate the auxiliary vector that follows envp on the initial stack.
+ * Only valid while envp still is the kernel's array: setenv() / unsetenv()
+ * in an earlier constructor moves or shortens libc's environ. */
 static inline uint64_t rt_auxv_get(char **envp, uint64_t type) {
     if (!envp)
         return 0;
@@ -126,6 +137,35 @@ static inline uint64_t rt_auxv_get(char **envp, uint64_t type) {
         if (av[0] == type)
             return av[1];
     return 0;
+}
+
+/* The kernel's own copy of the aux vector, whatever libc did to environ.
+ * 0 if /proc is not mounted or the entry is missing. */
+static inline uint64_t rt_auxv_proc(uint64_t type) {
+    static const char path[] = "/proc/self/auxv";
+    long fd = RN2_SYS(NR_open, path, 0 /* O_RDONLY */, 0, 0, 0, 0);
+    if (fd < 0)
+        return 0;
+    uint64_t pair[2], val = 0;
+    for (;;) {
+        long got = 0;
+        while (got < (long)sizeof(pair)) {
+            long r = rt_read((int)fd, (char *)pair + got, sizeof(pair) - (size_t)got);
+            if (r == -4 /* EINTR */)
+                continue;
+            if (r <= 0)
+                break;
+            got += r;
+        }
+        if (got != (long)sizeof(pair) || !pair[0])
+            break;
+        if (pair[0] == type) {
+            val = pair[1];
+            break;
+        }
+    }
+    rt_close((int)fd);
+    return val;
 }
 
 /* ---- fork server (forksrv.c) ---- */
