@@ -3,6 +3,50 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+### Fixed
+
+**Binary mode (`-B`)**
+- Dynamic targets whose libraries call `setenv()` or `unsetenv()` in a
+  constructor start again: the runtime reads `AT_ENTRY` from
+  `/proc/self/auxv` instead of walking past libc's `environ`, which had
+  moved to the heap or shrunk (the target died of `SIGSEGV` at start-up).
+- An input that crashes or hangs no longer uses up the one-shot traps of
+  the blocks it reached: they stay armed for the first input that gets
+  there and finishes, which is then queued. Before, such blocks were lost
+  to the queue for the rest of the campaign.
+- Seeds are calibrated shortest first, so a small seed is credited with
+  (and favored for) the blocks it shares with a bigger one.
+- A `SIGTRAP` the trap handler does not own (single step, `kill`) is no
+  longer read at `rip - 1` first: on an unmapped page that faulted and the
+  crash was saved as `SIGSEGV`.
+- A function symbol or FDE that starts inside an instruction of another,
+  cleanly decoded function gets no trap (it corrupted that instruction).
+- The decoder rejects VEX/EVEX behind `66`/`F2`/`F3`/`F0`/REX prefixes
+  (`#UD` on hardware), so such data in `.text` is not taken for code.
+- The fork server keeps a private, read-only copy of the block table, and a
+  fork server restart rewrites the shared one: a target that scribbles on
+  the shared table can no longer make the server write to wild addresses
+  or end the campaign.
+
+**Engine and tools**
+- `rn2-showmap`, `rn2-tmin` and `rn2-cmin` started with stdin closed
+  (`0<&-`) gave the target no stdin: the input landed on fd 0 with
+  close-on-exec set. All four programs now put `/dev/null` on any closed
+  standard descriptor before opening anything.
+- The fork server pipes and the input are moved out of the way before they
+  are placed on fds 198/199/0, so inherited descriptors in that range no
+  longer break the hand-over.
+- The FAST schedule's path counters saturate instead of wrapping, and
+  `rn2_next_pow2()` no longer shifts by 32 (undefined behaviour) above 2^31:
+  the most fuzzed paths of a long campaign got the most energy.
+- `rn2-cmin` keeps empty inputs (they can reach their own branches).
+- The `-j` view no longer shows ~213503982334 days when a worker stamps a
+  find just after the frame's clock was read.
+- The AVX2 check makes sure CPUID leaf 7 exists before reading it.
+- An empty or non-numeric shared memory id in the environment is treated as
+  absent instead of attaching segment 0.
+
 ## [2.0.2] - 2026-12-17
 ### Fixed
 
