@@ -97,6 +97,14 @@ static int is_lto_flag(const char *a) {
            !strncmp(a, "-flto-jobs=", 11) || !strcmp(a, "-fwhole-program-vtables");
 }
 
+/* The user asked for a sanitizer (-fsanitize=...), so its runtime is wanted. */
+static int has_sanitizer(int argc, char **argv) {
+    for (int i = 1; i < argc; i++)
+        if (!strncmp(argv[i], "-fsanitize=", 11))
+            return 1;
+    return 0;
+}
+
 /* Functions cmplog.c wraps. -fno-builtin keeps the compiler from expanding
  * the calls inline, where nothing would log them. */
 static const char *const cmp_flags[] = {
@@ -196,6 +204,11 @@ int main(int argc, char **argv) {
              * its guard callbacks are empty in cmplog.c. */
             nargv[n++] = clang ? "-fsanitize-coverage=trace-pc-guard,trace-cmp"
                                : "-fsanitize-coverage=trace-cmp";
+            /* clang links its UBSan runtime for that flag. We bring all the
+             * hooks ourselves, and in a static program that runtime jumps to
+             * address 0 before main. */
+            if (clang && !has_sanitizer(argc, argv))
+                nargv[n++] = "-fno-sanitize-link-runtime";
             for (int i = 0; cmp_flags[i]; i++)
                 nargv[n++] = (char *)cmp_flags[i];
         } else {

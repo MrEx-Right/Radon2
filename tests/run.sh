@@ -675,7 +675,7 @@ cmplog_pair() {
         build "$W/$tag-cmp" env "${envs[@]}" RN2_CMPLOG=1 rn2-cc "$@"
 }
 
-for v in gcc-O0 gcc-O2 static asan clang; do
+for v in gcc-O0 gcc-O2 static asan clang clang-static clang-asan; do
     if scenario "cmplog-$v"; then
         envs=() flags=(-O1)
         case $v in
@@ -686,6 +686,10 @@ for v in gcc-O0 gcc-O2 static asan clang; do
         clang)
             command -v clang >/dev/null || { skipped "no clang"; continue; }
             envs=(RN2_CC=clang) flags=(-O2) ;;
+        clang-static | clang-asan)
+            command -v clang >/dev/null || { skipped "no clang"; continue; }
+            envs=(RN2_CC=clang) flags=(-O1 -static)
+            [ "$v" = clang-asan ] && flags=(-O1 -fsanitize=address) ;;
         esac
         if cmplog_pair "cmp-$v" "${envs[@]}" -- "${flags[@]}" "$SRC/cmplog.c"; then
             fuzz "cmp-$v" 30 -X -i "$W/in-cmp" -c "$W/cmp-$v-cmp" -- "$W/cmp-$v"
