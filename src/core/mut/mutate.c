@@ -164,9 +164,15 @@ static inline uint32_t R(rn2_rng_t *r, uint32_t n) { return (uint32_t)rn2_rng_be
 static inline uint16_t swap16(uint16_t x) { return __builtin_bswap16(x); }
 static inline uint32_t swap32(uint32_t x) { return __builtin_bswap32(x); }
 
+static unsigned block_level = 3;
+
+void rn2_set_block_level(unsigned level) {
+    block_level = level < 1 ? 1 : level > 3 ? 3 : level;
+}
+
 uint32_t rn2_choose_block_len(rn2_rng_t *r, uint32_t limit) {
     uint32_t lo, hi;
-    switch (R(r, 3)) {
+    switch (R(r, block_level)) {
     case 0: lo = 1; hi = 32; break;
     case 1: lo = 32; hi = 128; break;
     default:
@@ -217,7 +223,7 @@ static uint32_t mutate_ascii_int(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint3
     return len - old + (uint32_t)n;
 }
 
-enum { OPS = 18 };
+enum { OPS = 19 };
 
 uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsigned stack_pow,
                    const rn2_dict_t *d, const uint8_t *other, uint32_t other_len) {
@@ -227,7 +233,8 @@ uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsig
         len = 1;
     }
     for (uint32_t i = 0; i < stack; i++) {
-        switch (R(r, OPS)) {
+        uint32_t op = R(r, OPS);
+        switch (op) {
         case 0: /* flip a bit */
             buf[R(r, len)] ^= (uint8_t)(128u >> R(r, 8));
             break;
@@ -283,8 +290,12 @@ uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsig
         case 7: /* random non-zero xor */
             buf[R(r, len)] ^= (uint8_t)(1 + R(r, 255));
             break;
-        case 8: /* delete a block */
-            if (len >= 2) {
+        /* Two slots: 9 and 14 both insert, and with a single delete stacked
+         * mutations drift towards ever longer inputs. Short ones have no
+         * bytes to spare and only get the first. */
+        case 8:
+        case 18: /* delete a block */
+            if (len >= (op == 18 ? 33u : 2u)) {
                 uint32_t dl = rn2_choose_block_len(r, len - 1);
                 uint32_t from = R(r, len - dl + 1);
                 memmove(buf + from, buf + from + dl, len - from - dl);
@@ -293,7 +304,10 @@ uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsig
             break;
         case 9: { /* clone or insert a block */
             int clone = R(r, 4) != 0;
-            uint32_t cl = clone ? rn2_choose_block_len(r, len) : rn2_choose_block_len(r, 32768);
+            /* Constant runs mostly stay in proportion to the input; now and
+             * then a long one goes after fixed-size buffers. */
+            uint32_t max = clone ? len : R(r, 16) ? RN2_MAX(len, 128u) : 32768u;
+            uint32_t cl = rn2_choose_block_len(r, max);
             if (len + cl > cap)
                 break;
             uint32_t to = R(r, len + 1);
@@ -368,7 +382,7 @@ uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsig
                 buf[b] = t;
             }
             break;
-        default: /* random byte */
+        case 17: /* random byte */
             buf[R(r, len)] = (uint8_t)R(r, 256);
             break;
         }

@@ -37,6 +37,11 @@ void rn2_dict_free(rn2_dict_t *d);
 uint32_t rn2_havoc(rn2_rng_t *r, uint8_t *buf, uint32_t len, uint32_t cap, unsigned stack_pow,
                    const rn2_dict_t *d, const uint8_t *other, uint32_t other_len);
 
+/* How large the blocks havoc copies, inserts and deletes may get: 1 (up to
+ * 32 bytes), 2 (up to 128) or 3 (up to 32 KB, the default). Small blocks
+ * first keep the queue's inputs short and the target fast. */
+void rn2_set_block_level(unsigned level);
+
 uint32_t rn2_choose_block_len(rn2_rng_t *r, uint32_t limit);
 
 /* Redundancy filters for the deterministic stages. */

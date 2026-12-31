@@ -347,6 +347,11 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
     if (f->stop)
         return;
 
+    /* Small blocks in the first cycle, larger ones once those are used up,
+     * or after a while on a target too slow to finish its cycles. */
+    uint64_t level = 1 + RN2_MAX(f->queue_cycle, (rn2_now_ms() - f->start_ms) / RN2_BLOCK_STEP_MS);
+    rn2_set_block_level(level > 3 ? 3 : (unsigned)level);
+
     double perf = rn2_calc_score(f, e);
 
     /* An empty input has no bytes to walk: havoc inserts the first ones. */

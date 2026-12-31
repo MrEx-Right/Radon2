@@ -14,6 +14,7 @@
 
 #define RN2_HAVOC_CYCLES 256
 #define RN2_HAVOC_CYCLES_INIT 1024
+#define RN2_BLOCK_STEP_MS 300000 /* havoc's blocks grow at least this often */
 #define RN2_HAVOC_MIN 16
 #define RN2_HAVOC_MAX_MULT 16
 #define RN2_SPLICE_CYCLES 15
