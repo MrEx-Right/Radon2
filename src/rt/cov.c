@@ -26,6 +26,9 @@ static volatile const char rn2_runtime_mark[] __attribute__((used)) =
  * its per-thread state in the child; rn2-cc adds -Wl,-u,fork. */
 extern int fork(void) __attribute__((weak));
 
+/* Comparison log (cmplog.c), only linked by RN2_CMPLOG=1 builds. */
+extern void __rn2_cmp_init(struct rn2_cmp_log *log) __attribute__((weak));
+
 static uint8_t *tc_shm;
 static unsigned int stdin_len; /* stdin test case of this iteration ... */
 static int stdin_have;         /* ... once read */
@@ -76,6 +79,10 @@ __attribute__((constructor(101))) static void rn2_ctor(int argc, char **argv,
         rt_exit(1);
     __rn2_area_ptr = map;
     under_rn2 = 1;
+
+    int cmp = __rn2_cmp_init ? rt_shm_id(rt_getenv(envp, RN2_ENV_CMP_SHM)) : -1;
+    if (cmp >= 0)
+        __rn2_cmp_init(rt_shmat(cmp));
 
     int tc = rt_shm_id(rt_getenv(envp, RN2_ENV_TC_SHM));
     if (tc >= 0)

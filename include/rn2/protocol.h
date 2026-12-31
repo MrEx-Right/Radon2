@@ -89,6 +89,53 @@ static inline uint64_t rn2_trap_shm_size(uint32_t nblocks) {
            (uint64_t)nblocks * 4;
 }
 
+/*
+ * Comparison log: written by targets built with RN2_CMPLOG=1, read by
+ * rn2 -c. rn2 clears the counters and the site table before every run. The
+ * child can scribble over it, so rn2 clamps every count it reads.
+ */
+#define RN2_CMP_SITES 16384u  /* hashed call sites */
+#define RN2_CMP_PER_SITE 32u  /* records kept per site and run */
+#define RN2_CMP_MAX_INS 16384u
+#define RN2_CMP_MAX_RTN 1024u
+#define RN2_CMP_RTN_LEN 32u
+#define RN2_CMP_MAX_CASES 128u
+
+enum {
+    RN2_CMP_CONST_A = 1u << 0, /* a is a compile-time constant */
+    RN2_CMP_STR = 1u << 1,     /* NUL-terminated operands */
+    RN2_CMP_SEARCH = 1u << 2,  /* a: haystack, b: needle */
+    RN2_CMP_LONG_A = 1u << 3,  /* operand longer than the record */
+    RN2_CMP_LONG_B = 1u << 4,
+};
+
+struct rn2_cmp_site {
+    uint16_t calls, logged;
+    uint32_t last; /* newest ins[] record of this site */
+};
+
+struct rn2_cmp_ins {
+    uint32_t site;
+    uint16_t nth; /* how many times the site had run before */
+    uint8_t size, flags;
+    uint64_t a, b;
+};
+
+struct rn2_cmp_rtn {
+    uint32_t site;
+    uint16_t nth;
+    uint8_t la, lb;
+    uint8_t flags, pad[3];
+    uint8_t a[RN2_CMP_RTN_LEN], b[RN2_CMP_RTN_LEN];
+};
+
+struct rn2_cmp_log {
+    uint32_t n_ins, n_rtn;
+    struct rn2_cmp_site site[RN2_CMP_SITES];
+    struct rn2_cmp_ins ins[RN2_CMP_MAX_INS];
+    struct rn2_cmp_rtn rtn[RN2_CMP_MAX_RTN];
+};
+
 /* Static-binary injection blob header (first bytes of rn2-inject.bin). */
 #define RN2_BLOB_MAGIC 0x424F4C42324E52ull /* "RN2BLOB" */
 struct rn2_blob_hdr {

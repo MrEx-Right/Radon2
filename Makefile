@@ -52,7 +52,7 @@ UNIT_BIN    := $(patsubst tests/unit/%.c,$(BUILD)/tests/%,$(UNIT_SRC))
 
 PROGRAMS    := $(BIN)/rn2 $(BIN)/rn2-cc $(BIN)/rn2-c++ $(LIB)/as \
                $(addprefix $(BIN)/,$(TOOLS))
-RUNTIME     := $(LIB)/rn2-rt.o $(LIB)/rn2-rt-dso.o $(LIB)/rn2-rt.dynlist \
+RUNTIME     := $(LIB)/rn2-rt.o $(LIB)/rn2-rt-dso.o $(LIB)/rn2-rt-cmp.o $(LIB)/rn2-rt.dynlist \
                $(LIB)/rn2-preload.so $(LIB)/rn2-inject.bin
 HEADERS     := $(INC)/rn2.h
 
@@ -82,6 +82,13 @@ $(LIB)/rn2-rt-dso.o: $(OBJ)/rt/dso.c.o
 	@mkdir -p $(@D)
 	cp $< $@
 	@bash scripts/check-runtime.sh rt $@
+
+# Comparison log, linked by RN2_CMPLOG=1 builds. Not localised: user objects
+# call its hooks.
+$(LIB)/rn2-rt-cmp.o: $(OBJ)/rt/cmplog.c.o
+	@mkdir -p $(@D)
+	cp $< $@
+	@bash scripts/check-runtime.sh cmp $@
 
 $(LIB)/rn2-rt.dynlist: src/rt/rn2-rt.dynlist
 	@mkdir -p $(@D)

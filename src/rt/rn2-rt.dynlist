@@ -3,4 +3,5 @@
 {
     __rn2_area_ptr;
     __rn2_prev_loc;
+    __rn2_cmp_ptr;
 };

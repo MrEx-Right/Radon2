@@ -11,6 +11,11 @@
  *   <libdir>/rn2-rt.o -Wl,-u,fork   when linking an executable, which also
  *                           exports the runtime symbols (rn2-rt.dynlist)
  *   <libdir>/rn2-rt-dso.o   when linking a shared library (weak fallbacks)
+ *
+ * RN2_CMPLOG=1 builds the companion binary for rn2 -c instead: no coverage,
+ * but every comparison is logged (-fsanitize-coverage=trace-cmp, plus
+ * -Wl,--wrap for memcmp() and friends, see src/rt/cmplog.c).
+ *
  * Under clang, -flto is dropped: clang LTO generates code in the linker,
  * where rn2-as cannot instrument it.
  */
@@ -92,6 +97,17 @@ static int is_lto_flag(const char *a) {
            !strncmp(a, "-flto-jobs=", 11) || !strcmp(a, "-fwhole-program-vtables");
 }
 
+/* Functions cmplog.c wraps. -fno-builtin keeps the compiler from expanding
+ * the calls inline, where nothing would log them. */
+static const char *const cmp_flags[] = {
+    "-fno-builtin-memcmp",  "-fno-builtin-bcmp",        "-fno-builtin-strcmp",
+    "-fno-builtin-strncmp", "-fno-builtin-strcasecmp",  "-fno-builtin-strncasecmp",
+    "-fno-builtin-strstr",  "-fno-builtin-memmem",      NULL};
+static const char *const cmp_wraps[] = {
+    "-Wl,--wrap=memcmp",  "-Wl,--wrap=bcmp",       "-Wl,--wrap=strcmp",
+    "-Wl,--wrap=strncmp", "-Wl,--wrap=strcasecmp", "-Wl,--wrap=strncasecmp",
+    "-Wl,--wrap=strstr",  "-Wl,--wrap=memmem",     NULL};
+
 int main(int argc, char **argv) {
     const char *base = strrchr(argv[0], '/');
     base = base ? base + 1 : argv[0];
@@ -106,6 +122,7 @@ int main(int argc, char **argv) {
                 "%s %s — Radon 2 instrumenting compiler\n\n"
                 "  Drop-in for %s: %s [compiler flags] files...\n"
                 "  Env: RN2_CC / RN2_CXX   underlying compiler (default gcc / g++)\n"
+                "       RN2_CMPLOG=1       build the comparison-logging binary for rn2 -c\n"
                 "       RN2_INST_RATIO     percent of blocks to instrument (100)\n"
                 "       RN2_SEED           mix into deterministic block ids\n"
                 "       RN2_VERBOSE=1      print probe counts per object\n",
@@ -118,14 +135,18 @@ int main(int argc, char **argv) {
         compiler = cxx ? "g++" : "gcc";
     int clang = strstr(compiler, "clang") != NULL;
 
+    const char *ce = getenv("RN2_CMPLOG");
+    int cmplog = ce && *ce && strcmp(ce, "0") != 0;
+
     find_root(argv[0]);
     char libdir[PATH_MAX + 16], bflag[PATH_MAX + 32], incflag[PATH_MAX + 32],
-        rtobj[PATH_MAX + 32], dsoobj[PATH_MAX + 32], dynlist[PATH_MAX + 64];
+        rtobj[PATH_MAX + 32], dsoobj[PATH_MAX + 32], cmpobj[PATH_MAX + 32], dynlist[PATH_MAX + 64];
     snprintf(libdir, sizeof(libdir), "%s/lib/rn2", root);
     snprintf(bflag, sizeof(bflag), "-B%s/", libdir);
     snprintf(incflag, sizeof(incflag), "-I%s/include/rn2", root);
     snprintf(rtobj, sizeof(rtobj), "%s/rn2-rt.o", libdir);
     snprintf(dsoobj, sizeof(dsoobj), "%s/rn2-rt-dso.o", libdir);
+    snprintf(cmpobj, sizeof(cmpobj), "%s/rn2-rt-cmp.o", libdir);
     snprintf(dynlist, sizeof(dynlist), "-Wl,--dynamic-list=%s/rn2-rt.dynlist", libdir);
 
     if (access(rtobj, R_OK) != 0) {
@@ -154,7 +175,7 @@ int main(int argc, char **argv) {
     int linking = inputs > 0 && !compile_only && !partial && !shared;
     int linking_dso = inputs > 0 && !compile_only && !partial && shared;
 
-    char **nargv = calloc((size_t)argc + 16, sizeof(char *));
+    char **nargv = calloc((size_t)argc + 48, sizeof(char *));
     if (!nargv)
         return 1;
     int n = 0;
@@ -163,15 +184,25 @@ int main(int argc, char **argv) {
         /* clang -flto writes LLVM bitcode and generates code inside the
          * linker, so the assembler (rn2-as) never runs and nothing gets
          * instrumented. Build clang LTO requests as regular objects. gcc's
-         * LTO still goes through "as" at link time and is left alone. */
-        if (clang && is_lto_flag(argv[i]))
+         * LTO still goes through "as" at link time and is left alone, except
+         * for cmplog builds: --wrap needs plain objects. */
+        if ((clang || cmplog) && is_lto_flag(argv[i]))
             continue;
         nargv[n++] = argv[i];
     }
     if (inputs > 0) {
-        nargv[n++] = bflag;
-        if (clang)
-            nargv[n++] = "-fno-integrated-as";
+        if (cmplog) {
+            /* clang only emits trace-cmp next to an edge instrumentation;
+             * its guard callbacks are empty in cmplog.c. */
+            nargv[n++] = clang ? "-fsanitize-coverage=trace-pc-guard,trace-cmp"
+                               : "-fsanitize-coverage=trace-cmp";
+            for (int i = 0; cmp_flags[i]; i++)
+                nargv[n++] = (char *)cmp_flags[i];
+        } else {
+            nargv[n++] = bflag;
+            if (clang)
+                nargv[n++] = "-fno-integrated-as";
+        }
         nargv[n++] = "-D__RN2_COMPILER=1";
         nargv[n++] = incflag;
         if (!has_arg(argc, argv, "-fno-omit-frame-pointer") &&
@@ -183,6 +214,8 @@ int main(int argc, char **argv) {
         nargv[n++] = "-x";
         nargv[n++] = "none";
         nargv[n++] = rtobj;
+        if (cmplog)
+            nargv[n++] = cmpobj;
         nargv[n++] = "-Wl,-u,fork";
         if (!is_static)
             nargv[n++] = dynlist;
@@ -191,7 +224,11 @@ int main(int argc, char **argv) {
         nargv[n++] = "-x";
         nargv[n++] = "none";
         nargv[n++] = dsoobj;
+        if (cmplog)
+            nargv[n++] = cmpobj;
     }
+    for (int i = 0; cmplog && (linking || linking_dso) && cmp_wraps[i]; i++)
+        nargv[n++] = (char *)cmp_wraps[i];
     nargv[n] = NULL;
 
     if (getenv("RN2_VERBOSE")) {

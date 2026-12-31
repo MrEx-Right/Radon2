@@ -3,6 +3,7 @@
 #
 #   rt <obj>          source-mode runtime may only import libc's fork and
 #                     environ (both weak)
+#   cmp <obj>         comparison log may only import the functions it wraps
 #   preload <so>      preload library must not need any library at all
 #   blob-objs <o...>  injection blob objects must be strictly PC-relative
 set -euo pipefail
@@ -12,7 +13,11 @@ fail() { printf 'check-runtime: %b\n' "$*" >&2; exit 1; }
 
 case "$mode" in
 rt)
-    undef=$(nm -u "$1" | awk '{print $2}' | grep -v -x -e fork -e environ -e _GLOBAL_OFFSET_TABLE_ || true)
+    undef=$(nm -u "$1" | awk '{print $2}' | grep -v -x -e fork -e environ -e __rn2_cmp_init -e _GLOBAL_OFFSET_TABLE_ || true)
+    [ -z "$undef" ] || fail "$1 imports unexpected symbols: $undef"
+    ;;
+cmp)
+    undef=$(nm -u "$1" | awk '{print $2}' | grep -v -e '^__real_' -e '^_GLOBAL_OFFSET_TABLE_$' || true)
     [ -z "$undef" ] || fail "$1 imports unexpected symbols: $undef"
     ;;
 preload)
