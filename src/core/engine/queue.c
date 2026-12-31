@@ -254,6 +254,13 @@ double rn2_calc_score(rn2_t *f, rn2_entry_t *e) {
         perf *= factor;
     }
 
+    /* Mutants that hang cost a whole timeout each. Charge the entry for them:
+     * its energy buys run time, not a number of runs. */
+    if (e->tmouts) {
+        double cost = 1 + (double)e->tmouts / (double)e->runs * f->timeout_ms * 1000.0 / (us + 1);
+        perf /= cost > RN2_TMOUT_MAX_COST ? RN2_TMOUT_MAX_COST : cost;
+    }
+
     if (perf > RN2_HAVOC_MAX_MULT * 100)
         perf = RN2_HAVOC_MAX_MULT * 100;
     return perf;

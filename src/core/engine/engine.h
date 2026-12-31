@@ -19,6 +19,8 @@
 #define RN2_HAVOC_MAX_MULT 16
 #define RN2_SPLICE_CYCLES 15
 #define RN2_SPLICE_HAVOC 32
+#define RN2_TMOUT_MIN 32      /* timeouts before an entry can be cut short */
+#define RN2_TMOUT_MAX_COST 8  /* energy is divided by at most this much */
 #define RN2_CAL_CYCLES 8
 #define RN2_CAL_CYCLES_LONG 40
 #define RN2_N_FUZZ_SIZE (1u << 21)
@@ -45,6 +47,7 @@ typedef struct rn2_entry {
     uint8_t favored, was_fuzzed, passed_det, trim_done, cal_failed, var_behavior, has_new_cov,
         redundant;
     uint64_t found_ms;
+    uint64_t runs, tmouts; /* mutants of this entry run so far, and timed out */
 } rn2_entry_t;
 
 /* Per-worker numbers published for the -j supervisor (shared mapping). */

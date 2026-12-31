@@ -305,10 +305,17 @@ static uint32_t pick_partner(rn2_t *f, rn2_entry_t *self) {
     return 0;
 }
 
-static int havoc(rn2_t *f, uint8_t *base, uint32_t len, uint64_t stage_max, const char *name,
-                 const uint8_t *other, uint32_t other_len, double *perf) {
+/* This pass has spent most of its time waiting for timeouts and found
+ * nothing: leave the entry for now. */
+static int mostly_hangs(const rn2_t *f, const rn2_entry_t *e, uint64_t runs, uint64_t tmouts) {
+    return tmouts >= RN2_TMOUT_MIN && tmouts * f->timeout_ms * 1000 > (runs - tmouts) * e->exec_us;
+}
+
+static int havoc(rn2_t *f, rn2_entry_t *e, uint8_t *base, uint32_t len, uint64_t stage_max,
+                 const char *name, const uint8_t *other, uint32_t other_len, double *perf) {
     STAGE(name, stage_max);
     uint32_t queued = f->qn;
+    uint64_t runs = 0, tmouts = 0;
     /* Up to 2^7 stacked mutations, but fewer on tiny inputs, where a big
      * stack mostly destroys the bytes that got the input this far. */
     unsigned stack_pow = 2;
@@ -320,6 +327,14 @@ static int havoc(rn2_t *f, uint8_t *base, uint32_t len, uint64_t stage_max, cons
                                   other, other_len);
         if (rn2_common_fuzz(f, f->out_buf, nlen, name))
             return 1;
+        runs++;
+        e->runs++;
+        if (f->last_fault == RN2_FAULT_TMOUT) {
+            tmouts++;
+            e->tmouts++;
+            if (mostly_hangs(f, e, runs, tmouts))
+                return 1;
+        }
         if (f->qn != queued) {
             /* Productive entry: keep going for longer. */
             if (*perf <= RN2_HAVOC_MAX_MULT * 100) {
@@ -327,6 +342,7 @@ static int havoc(rn2_t *f, uint8_t *base, uint32_t len, uint64_t stage_max, cons
                 *perf *= 2;
             }
             queued = f->qn;
+            runs = tmouts = 0;
         }
     }
     return 0;
@@ -365,7 +381,7 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
     if (smax < RN2_HAVOC_MIN)
         smax = RN2_HAVOC_MIN;
     uint32_t plen = pick_partner(f, e);
-    if (havoc(f, buf, len, smax, "havoc", plen ? f->aux_buf : NULL, plen, &perf))
+    if (havoc(f, e, buf, len, smax, "havoc", plen ? f->aux_buf : NULL, plen, &perf))
         goto done;
 
     /* Splice: graft the tail of another entry onto this one, then havoc. */
@@ -390,7 +406,7 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
         uint64_t sm = (uint64_t)(RN2_SPLICE_HAVOC * perf / 100);
         if (sm < RN2_HAVOC_MIN)
             sm = RN2_HAVOC_MIN;
-        int stop = havoc(f, spliced, olen, sm, "splice", NULL, 0, &perf);
+        int stop = havoc(f, e, spliced, olen, sm, "splice", NULL, 0, &perf);
         free(spliced);
         if (stop)
             break;
