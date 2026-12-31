@@ -373,7 +373,7 @@ fi
 
 if scenario parallel; then
     seeds "$W/in-par" AAAA
-    RN2_SYNC_MS=1000 fuzz par 6 -j 2 -i "$W/in-par" -- "$W/magic"
+    RN2_SYNC_MS=1000 fuzz par 15 -j 2 -i "$W/in-par" -- "$W/magic"
     if [ $RC -ne 0 ]; then bad "rn2 -j exit $RC"
     elif grep -q "exited unexpectedly" "$LOG"; then bad "a worker died"
     elif [ "$(INST=w00 queue)" -lt 1 ] || [ "$(INST=w01 queue)" -lt 1 ]; then bad "empty worker queue"
