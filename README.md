@@ -73,6 +73,8 @@ It has **two modes that share one engine**:
 - AFL-style queue with calibration, favored-set culling, `fast` / `explore`
   power schedules, trimming, optional deterministic stages (`-D`), havoc
   with size-changing mutations, splicing and dictionaries (`-x`).
+- Comparison logging (`-c`): magic numbers, `memcmp`/`strcmp` strings,
+  `switch` cases and numbers written as text are solved directly.
 - Coverage map kernels in AVX2 assembly, with a scalar fallback chosen at run
   time.
 - Every instance binds itself (and its target) to a CPU core that no other
@@ -143,11 +145,25 @@ crash and hang was replayed through a marked build to name the bug it hit.
   on libpng and slightly behind on cJSON.
 - AFL++ is faster: 1.3–1.8x more executions per second in these runs.
   Closing that gap is the next goal.
-- AFL++ ran without CmpLog or a dictionary. With them it would likely open the
-  four bugs behind a four-byte magic value, which neither fuzzer found here.
+- These charts are from 2.0.x, and AFL++ ran without CmpLog. For both fuzzers
+  with comparison logging on, see below.
 - One or two runs per fuzzer are samples, not distributions: a difference of
   one bug is within run-to-run noise. The two fuzzers were instrumented by
   different compilers (`rn2-cc` on gcc 13, `afl-clang-fast` on clang 18).
+
+### With comparison logging (2.1.0)
+
+Another decoder with 20 planted bugs, five of them behind 2- and 4-byte
+signatures. Three runs each, nine at once, 34 minutes:
+
+| bugs found | run 1 | run 2 | run 3 | hard ones (5) |
+|---|---:|---:|---:|---:|
+| rn2 2.1.0 `-c` | **19** | **20** | **18** | 5 / 5 / 5 |
+| AFL++ `-c` | 17 | 17 | **18** | 4 / 4 / 3 |
+| rn2 2.0.3 | 15 | 15 | 15 | 0 / 0 / 0 |
+
+Two of the three `rn2 -c` runs missed one infinite loop that every other run
+found; the cause was fixed after this campaign, before the release. Details: [`2026-12-29-crashlab3.md`](bench/results/2026-12-29-crashlab3.md).
 
 Reproduce: [`bench/hybrid.sh`](bench/hybrid.sh) (coverage),
 [`bench/bugfarm/run.sh`](bench/bugfarm/run.sh) (bugs), then
@@ -173,6 +189,17 @@ rn2-cc -O2 -g target.c -o target          # or: CC=rn2-cc ./configure && make
 mkdir seeds && echo hello > seeds/a
 rn2 -i seeds -o out -- ./target           # input on stdin
 rn2 -i seeds -o out -- ./target -f @@     # input as a file
+```
+
+### Magic values
+
+Build the target a second time with `RN2_CMPLOG=1` and pass it with `-c`.
+`rn2` then reads what the target compares its input with, and writes the
+expected bytes there instead of guessing them.
+
+```bash
+RN2_CMPLOG=1 rn2-cc -O2 -g target.c -o target.cmp
+rn2 -c ./target.cmp -i seeds -o out -- ./target
 ```
 
 ### Binary mode
@@ -219,6 +246,7 @@ rn2 -i <seeds> -o <out> [options] -- <target> [args...]
   -x path   dictionary             -p sched  fast | explore
   -D        deterministic stages   -s seed   RNG seed
   -j N      N workers              -M/-S n   distributed main/secondary
+  -c path   comparison-log build of the target (made with RN2_CMPLOG=1)
   -V sec    time limit             -E n      execution limit
   -X        stop at first crash    -q        no UI, periodic status lines
   -d        show target output     --version

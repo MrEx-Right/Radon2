@@ -3,6 +3,25 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+### Added
+- **Comparison logging.** `RN2_CMPLOG=1 rn2-cc` makes a second build of the
+  target that records the operands of its comparisons, and `rn2 -c <build>`
+  uses it: every new queue entry is run there once, operands that come from
+  the input are located, and the value the target expects is written in their
+  place. It covers 1- to 8-byte integers in both byte orders, `switch`,
+  `memcmp`, `bcmp`, `str(n)cmp`, `str(n)casecmp`, `strstr`, `memmem` and
+  numbers parsed from text, in executables and shared libraries, with gcc and
+  clang, with and without ASan. Source mode only.
+- `fuzzer_stats`: `cmplog_execs`, `i2s_execs`, `i2s_finds`, `auto_tokens`.
+
+### Changed
+- Havoc copies, inserts and deletes small blocks in the first queue cycle and
+  larger ones later, inserts long constant runs rarely, and deletes as often
+  as it inserts: queue entries stay short and the target fast.
+- An entry whose mutants keep timing out gets less energy, and a pass over it
+  ends early when most of its time goes to waiting.
+
 ## [2.0.3] - 2026-12-20
 ### Fixed
 
