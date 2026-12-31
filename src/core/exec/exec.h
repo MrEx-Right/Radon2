@@ -29,6 +29,7 @@ typedef struct rn2_target {
     int crash_exitcode;    /* -1: none */
     int debug_child;       /* keep target stdout/stderr */
     int persistent, defer, shm_tc; /* detected from binary markers */
+    int cmplog;            /* detected: built with RN2_CMPLOG=1 */
     uint32_t trap_flags;   /* RN2_TRAP_* for binary mode */
 
     /* binary mode block table (filled by the caller) */
@@ -44,6 +45,8 @@ typedef struct rn2_target {
     int map_shm;
     uint8_t *tc;
     int tc_shm;
+    struct rn2_cmp_log *cmp; /* comparison log (cmplog targets) */
+    int cmp_shm;
     struct rn2_trap_hdr *trap;
     int trap_shm;
     int input_fd;

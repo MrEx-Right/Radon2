@@ -45,7 +45,7 @@ typedef struct rn2_entry {
     uint32_t tc_ref;
     uint8_t *trace_mini;
     uint8_t favored, was_fuzzed, passed_det, trim_done, cal_failed, var_behavior, has_new_cov,
-        redundant;
+        redundant, i2s_done;
     uint64_t found_ms;
     uint64_t runs, tmouts; /* mutants of this entry run so far, and timed out */
 } rn2_entry_t;
@@ -60,6 +60,11 @@ typedef struct {
     char stage[24];
     char name[16];
 } rn2_worker_stats_t;
+
+/* How often a comparison site was worked on, and paid off. */
+typedef struct {
+    uint32_t entries, hits;
+} rn2_i2s_site_t;
 
 typedef struct rn2 {
     /* ---- configuration ---- */
@@ -85,6 +90,8 @@ typedef struct rn2 {
 
     /* ---- target ---- */
     rn2_target_t t;
+    char *cmp_path;   /* -c: cmplog build of the target, NULL if none */
+    rn2_target_t cmp; /* its fork server (argv NULL if none) */
     rn2_blocks_t blocks;
     uint32_t map_size;
 
@@ -130,6 +137,9 @@ typedef struct rn2 {
     /* ---- mutation ---- */
     rn2_rng_t rng;
     rn2_dict_t dict;
+    uint32_t auto_tokens;       /* dictionary tokens learned from comparisons */
+    rn2_i2s_site_t *i2s_sites;
+    uint64_t cmp_execs, i2s_execs, i2s_finds;
     uint8_t *in_buf, *out_buf, *aux_buf;
 
     volatile sig_atomic_t stop;
@@ -160,6 +170,12 @@ uint8_t *rn2_entry_load(rn2_entry_t *e, uint8_t *buf);
 
 /* engine/stages.c */
 void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e);
+
+/* engine/i2s.c */
+int rn2_i2s_stage(rn2_t *f, rn2_entry_t *e, const uint8_t *org, uint32_t len);
+/* Favored entries that have not been through the stage yet: do not wait for
+ * their turn in the queue. */
+void rn2_i2s_pending(rn2_t *f);
 
 /* engine/stats.c */
 void rn2_write_stats(rn2_t *f, int final);

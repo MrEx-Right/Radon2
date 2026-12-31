@@ -118,6 +118,10 @@ static void child_setup_and_exec(rn2_target_t *t, int ctl_r, int st_w) {
         snprintf(buf, sizeof(buf), "%d", t->tc_shm);
         setenv(RN2_ENV_TC_SHM, buf, 1);
     }
+    if (t->cmp) {
+        snprintf(buf, sizeof(buf), "%d", t->cmp_shm);
+        setenv(RN2_ENV_CMP_SHM, buf, 1);
+    }
     if (t->persistent)
         setenv(RN2_ENV_PERSISTENT, "1", 1);
     if (t->defer)
@@ -276,6 +280,9 @@ void rn2_target_start(rn2_target_t *t) {
     if (t->shm_tc && !t->tc)
         t->tc_shm = shm_create(RN2_TC_SHM_SIZE, (void **)&t->tc);
 
+    if (t->cmplog && !t->cmp)
+        t->cmp_shm = shm_create(sizeof(struct rn2_cmp_log), (void **)&t->cmp);
+
     if (t->binary_mode && !t->trap) {
         uint64_t sz = rn2_trap_shm_size(t->nblocks);
         t->trap_shm = shm_create(sz, (void **)&t->trap);
@@ -402,8 +409,11 @@ void rn2_target_stop(rn2_target_t *t) {
         shmdt(t->map);
     if (t->tc)
         shmdt(t->tc);
+    if (t->cmp)
+        shmdt(t->cmp);
     if (t->trap)
         shmdt(t->trap);
+    t->cmp = NULL;
     t->map = NULL;
     t->tc = NULL;
     t->trap = NULL;
@@ -440,6 +450,7 @@ int rn2_target_probe(rn2_target_t *t, const char *path, int *has_runtime) {
     t->persistent = HAS(RN2_MARK_PERSISTENT);
     t->defer = HAS(RN2_MARK_DEFER);
     t->shm_tc = HAS(RN2_MARK_SHM_TC);
+    t->cmplog = HAS(RN2_MARK_CMPLOG);
 #undef HAS
     munmap(m, n);
     return 1;

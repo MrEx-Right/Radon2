@@ -363,6 +363,9 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
     if (f->stop)
         return;
 
+    if (rn2_i2s_stage(f, e, buf, len))
+        return;
+
     /* Small blocks in the first cycle, larger ones once those are used up,
      * or after a while on a target too slow to finish its cycles. */
     uint64_t level = 1 + RN2_MAX(f->queue_cycle, (rn2_now_ms() - f->start_ms) / RN2_BLOCK_STEP_MS);
@@ -376,7 +379,10 @@ void rn2_fuzz_one(rn2_t *f, rn2_entry_t *e) {
             goto done;
     }
 
-    uint64_t base = (!e->was_fuzzed && !f->det) ? RN2_HAVOC_CYCLES_INIT : RN2_HAVOC_CYCLES;
+    /* New entries get a long first pass, except with -c: there the next
+     * entry's comparisons are worth more than extra havoc on this one. */
+    int long_pass = !e->was_fuzzed && !f->det && !f->cmp.argv;
+    uint64_t base = long_pass ? RN2_HAVOC_CYCLES_INIT : RN2_HAVOC_CYCLES;
     uint64_t smax = (uint64_t)(base * perf / 100);
     if (smax < RN2_HAVOC_MIN)
         smax = RN2_HAVOC_MIN;

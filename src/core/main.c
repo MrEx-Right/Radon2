@@ -44,6 +44,8 @@ static void usage(FILE *fp) {
             "  -d          debug: keep the target's stdout/stderr\n"
             "\n"
             "fuzzing:\n"
+            "  -c path     cmplog build of the target (RN2_CMPLOG=1 rn2-cc): solves magic\n"
+            "              values and string checks by replaying what the target compares\n"
             "  -x path     dictionary file (AFL format) or directory of tokens\n"
             "  -p sched    power schedule: fast (default) or explore\n"
             "  -D          run deterministic stages on the main instance\n"
@@ -341,7 +343,7 @@ int main(int argc, char **argv) {
     int named = 0;
 
     int c;
-    while ((c = getopt(argc, argv, "+i:o:t:m:x:p:j:M:S:s:V:E:e:dBDXqh")) != -1) {
+    while ((c = getopt(argc, argv, "+i:o:t:m:x:p:j:M:S:s:V:E:e:c:dBDXqh")) != -1) {
         switch (c) {
         case 'i':
             if (!strcmp(optarg, "-"))
@@ -409,6 +411,9 @@ int main(int argc, char **argv) {
         case 'd':
             b->t.debug_child = 1;
             break;
+        case 'c':
+            b->cmp_path = optarg;
+            break;
         case 'B':
             b->binary_mode = 1;
             break;
@@ -436,6 +441,8 @@ int main(int argc, char **argv) {
         rn2_die("no output directory: use -o <dir>");
     if (optind >= argc)
         rn2_die("no target: put the program after --, e.g. rn2 -i in -o out -- ./prog @@");
+    if (b->cmp_path && b->binary_mode)
+        rn2_die("-c needs source mode: it cannot be combined with -B");
     if (o.jobs && named)
         rn2_die("-j cannot be combined with -M/-S");
     if (o.jobs > 1 && b->t.debug_child)

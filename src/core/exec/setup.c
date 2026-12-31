@@ -109,6 +109,15 @@ void rn2_target_prepare(rn2_target_t *t, int argc, char **argv, const rn2_setup_
     if (!rn2_target_probe(t, prog, &has_rt))
         rn2_die("cannot read target %s", prog);
 
+    if (o->want_cmplog && !t->cmplog)
+        rn2_die("-c %s is not a cmplog build.\n"
+                "    Build the target a second time with RN2_CMPLOG=1 rn2-cc and pass that.",
+                prog);
+    if (!o->want_cmplog && t->cmplog)
+        rn2_die("%s is a cmplog build (RN2_CMPLOG=1): it records no coverage.\n"
+                "    Fuzz the normal rn2-cc build and pass this one with rn2 -c.",
+                prog);
+
     t->crash_exitcode = t->crash_exitcode ? t->crash_exitcode : -1;
     t->binary_mode = o->binary_mode;
 

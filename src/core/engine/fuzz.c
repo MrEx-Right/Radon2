@@ -29,8 +29,11 @@ static void on_stop(int sig) {
 
 static void die_hook(void) {
     rn2_tui_stop();
-    if (g_engine)
+    if (g_engine) {
         rn2_target_stop(&g_engine->t);
+        if (g_engine->cmp.argv)
+            rn2_target_stop(&g_engine->cmp);
+    }
 }
 
 static int cmp_str(const void *a, const void *b) {
@@ -184,6 +187,25 @@ void rn2_engine_init(rn2_t *f, int argc, char **argv) {
     rn2_ok("fork server up (%s mode, map %u bytes, %s kernels)",
            f->binary_mode ? (f->t.static_bin ? "binary/static" : "binary/dynamic") : "source",
            f->map_size, rn2_bitmap_uses_avx2() ? "AVX2" : "scalar");
+
+    if (f->cmp_path) {
+        rn2_setup_opts_t co = {0};
+        co.want_cmplog = 1;
+        co.quiet = 1;
+        co.cur_input = rn2_fmt("%s/.cur_input_cmp", f->out);
+        char **cargv = rn2_alloc(((size_t)argc + 1) * sizeof(char *));
+        memcpy(cargv, argv, (size_t)argc * sizeof(char *));
+        cargv[0] = f->cmp_path;
+        rn2_blocks_t none = {0};
+        f->cmp.mem_limit_mb = f->t.mem_limit_mb;
+        rn2_target_prepare(&f->cmp, argc, cargv, &co, &none);
+        free(cargv);
+        if (!f->cmp.cur_input)
+            free((char *)co.cur_input);
+        f->i2s_sites = rn2_alloc(RN2_CMP_SITES * sizeof(*f->i2s_sites));
+        rn2_target_start(&f->cmp);
+        rn2_ok("cmplog fork server up (%s)", f->cmp_path);
+    }
     f->start_ms = rn2_now_ms();
 }
 
@@ -574,7 +596,13 @@ void rn2_engine_run(rn2_t *f) {
         }
         failed_in_row = 0;
 
-        if (f->pending_favored) {
+        /* The input-to-state stage runs ahead of the queue, and its finds tend
+         * to take over their parent's favored spot. The parent still gets the
+         * havoc pass it was picked for. */
+        int owed = e->i2s_done && !e->was_fuzzed;
+        if (owed) {
+            /* no skipping */
+        } else if (f->pending_favored) {
             if ((e->was_fuzzed || !e->favored) && rn2_r(f, 100) < 99)
                 continue;
         } else if (!e->favored && f->qn > 10) {
@@ -586,6 +614,9 @@ void rn2_engine_run(rn2_t *f) {
             }
         }
 
+        rn2_i2s_pending(f);
+        if (f->stop)
+            break;
         rn2_fuzz_one(f, e);
 
         if (f->sync_enabled && rn2_now_ms() - f->last_sync_ms >= sync_ms) {
@@ -605,5 +636,7 @@ void rn2_engine_fini(rn2_t *f) {
         f->pub->alive = 0;
     }
     rn2_target_stop(&f->t);
+    if (f->cmp.argv)
+        rn2_target_stop(&f->cmp);
     rn2_die_hook = NULL;
 }

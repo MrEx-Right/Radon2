@@ -9,6 +9,7 @@ typedef struct {
     int binary_mode;
     const char *cur_input; /* file used for @@ (NULL: stdin unless @@ given) */
     int quiet;
+    int want_cmplog; /* the rn2 -c companion binary, not the fuzzing target */
 } rn2_setup_opts_t;
 
 /* Fills t from argv (target program + args) and opts:
