@@ -661,6 +661,81 @@ if scenario uninstrumented-refused; then
     grep -q "not instrumented" "$LOG" && ok || bad "plain binary accepted in source mode"
 fi
 
+# ---------------------------------------------------------------- cmplog --
+CMP_SEED=0123456789abcdefghijklmnopqr
+seeds "$W/in-cmp" "$CMP_SEED"
+
+# cmplog_pair <tag> <compiler env...> -- <flags...>: plain and cmplog build
+cmplog_pair() {
+    local tag=$1 envs=()
+    shift
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    build "$W/$tag" env "${envs[@]}" rn2-cc "$@" &&
+        build "$W/$tag-cmp" env "${envs[@]}" RN2_CMPLOG=1 rn2-cc "$@"
+}
+
+for v in gcc-O0 gcc-O2 static asan clang; do
+    if scenario "cmplog-$v"; then
+        envs=() flags=(-O1)
+        case $v in
+        gcc-O0) flags=(-O0) ;;
+        gcc-O2) flags=(-O2) ;;
+        static) flags=(-O1 -static) ;;
+        asan) flags=(-O1 -fsanitize=address) ;;
+        clang)
+            command -v clang >/dev/null || { skipped "no clang"; continue; }
+            envs=(RN2_CC=clang) flags=(-O2) ;;
+        esac
+        if cmplog_pair "cmp-$v" "${envs[@]}" -- "${flags[@]}" "$SRC/cmplog.c"; then
+            fuzz "cmp-$v" 30 -X -i "$W/in-cmp" -c "$W/cmp-$v-cmp" -- "$W/cmp-$v"
+            [ "$(crashes)" -ge 1 ] && has_sig 06 && ok || bad "checks not solved"
+        fi
+    fi
+done
+
+if scenario cmplog-shared-lib; then
+    d=$W/cmpso
+    mkdir -p "$d/a" "$d/b"
+    LOG=$W/build-cmpso.log
+    good=1
+    for x in a b; do
+        c=0
+        [ $x = b ] && c=1
+        RN2_CMPLOG=$c rn2-cc -O1 -shared -fPIC -DLIB -Wl,-z,defs "$SRC/cmplog.c" -o "$d/$x/libchk.so" >>"$LOG" 2>&1 &&
+            RN2_CMPLOG=$c rn2-cc -O1 -DMAIN "$SRC/cmplog.c" -L"$d/$x" -lchk -Wl,-rpath,"$d/$x" -o "$d/$x/t" >>"$LOG" 2>&1 || good=0
+    done
+    if [ $good = 1 ]; then
+        fuzz cmpso 30 -X -i "$W/in-cmp" -c "$d/b/t" -- "$d/a/t"
+        [ "$(crashes)" -ge 1 ] && ok || bad "checks in the library not solved"
+    else
+        bad "build failed"
+    fi
+fi
+
+if scenario cmplog-jobs; then
+    if cmplog_pair cmpf -- -O1 "$SRC/cmplog.c"; then
+        fuzz cmpj 30 -X -j 2 -i "$W/in-cmp" -c "$W/cmpf-cmp" -- "$W/cmpf" @@
+        n=$(find "$OUT" -path '*/crashes/id_*' | wc -l)
+        [ "$n" -ge 1 ] && ok || bad "checks not solved with -j 2 and @@"
+    fi
+fi
+
+if scenario cmplog-misuse; then
+    LOG=$W/cmpmis.log
+    : >"$LOG"
+    if cmplog_pair cmpm -- -O1 "$SRC/cmplog.c"; then
+        m1=$(rn2 -q -V 1 -i "$W/in-cmp" -o "$W/o-m1" -- "$W/cmpm-cmp" 2>&1)
+        m2=$(rn2 -q -V 1 -i "$W/in-cmp" -o "$W/o-m2" -c "$W/cmpm" -- "$W/cmpm" 2>&1)
+        m3=$(rn2 -q -B -V 1 -i "$W/in-cmp" -o "$W/o-m3" -c "$W/cmpm-cmp" -- /bin/cat 2>&1)
+        printf '%s\n' "$m1" "$m2" "$m3" >>"$LOG"
+        printf %s "$CMP_SEED" | "$W/cmpm-cmp"
+        rc=$?
+        [[ $m1 == *"is a cmplog build"* && $m2 == *"is not a cmplog build"* && $m3 == *"source mode"* ]] &&
+            [ $rc -eq 0 ] && ok || bad "unclear message or standalone run failed (rc $rc)"
+    fi
+fi
+
 if scenario bad-target-messages; then
     LOG=$W/badtgt.log
     seeds "$W/in-bt" a
