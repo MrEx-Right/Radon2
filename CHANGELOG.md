@@ -3,7 +3,7 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-31
 ### Added
 - **Comparison logging.** `RN2_CMPLOG=1 rn2-cc` makes a second build of the
   target that records the operands of its comparisons, and `rn2 -c <build>`
