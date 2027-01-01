@@ -9,6 +9,10 @@ All notable changes to **Radon** are documented here. Radon 2 follows
   `memcmp(tag1, tag2, n)`) are solved. The value written into the entry came
   from the colorized run, where the other field held random bytes, so the two
   sides still differed.
+- **Crashes saved as hangs, or not at all:** where core dumps are piped to a
+  program (apport, systemd-coredump), the kernel ignores a core limit of 0, so
+  every crash waited for that program and ran into the timeout. Targets now
+  get a limit of 1, which turns the dumps off.
 - **Binary mode, lost crashes:** every `abort()` / `assert()`, every `-e` exit
   code and every call through NULL counted as one bug, and all but the first
   were dropped. Crashes without an address in the program's own code are now

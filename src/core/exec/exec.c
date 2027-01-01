@@ -78,8 +78,15 @@ static void set_default_env(const char *name, const char *value) {
 static void child_setup_and_exec(rn2_target_t *t, int ctl_r, int st_w) {
     setsid();
 
-    struct rlimit rl = {0, 0};
-    setrlimit(RLIMIT_CORE, &rl);
+    /* No core dumps. When core_pattern pipes them to a program (apport,
+     * systemd-coredump) the kernel ignores a limit of 0 and only 1 turns them
+     * off; each crash would then take so long to die that it looks like a
+     * hang. 1 byte is too small for a core file as well. */
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_CORE, &rl) == 0) {
+        rl.rlim_cur = rl.rlim_max = rl.rlim_max ? 1 : 0;
+        setrlimit(RLIMIT_CORE, &rl);
+    }
     if (t->mem_limit_mb) {
         rl.rlim_cur = rl.rlim_max = (rlim_t)t->mem_limit_mb << 20;
         setrlimit(RLIMIT_AS, &rl);
@@ -132,7 +139,8 @@ static void child_setup_and_exec(rn2_target_t *t, int ctl_r, int st_w) {
     set_default_env("ASAN_OPTIONS", "abort_on_error=1:detect_leaks=0:symbolize=0:"
                                     "allocator_may_return_null=1:handle_segv=1:"
                                     "handle_sigbus=1:handle_abort=1:handle_sigfpe=1:"
-                                    "handle_sigill=1:detect_odr_violation=0");
+                                    "handle_sigill=1:detect_odr_violation=0:"
+                                    "disable_coredump=0"); /* or it sets the limit to 0 */
     set_default_env("UBSAN_OPTIONS", "halt_on_error=1:abort_on_error=1:symbolize=0:"
                                      "print_stacktrace=0");
     set_default_env("MSAN_OPTIONS", "exit_code=86:abort_on_error=1:symbolize=0");

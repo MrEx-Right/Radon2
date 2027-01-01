@@ -277,6 +277,15 @@ if scenario signals; then
     fi
 fi
 
+if scenario no-core-dumps; then
+    if [ "$(ulimit -Hc)" = 0 ]; then skipped "the hard core limit is 0"
+    elif build "$W/corelimit" rn2-cc -O1 "$SRC/corelimit.c"; then
+        seeds "$W/in-core" a
+        fuzz core 1 -i "$W/in-core" -- "$W/corelimit"
+        [ $RC -eq 0 ] && [ "$(crashes)" -eq 0 ] && ok || bad "core dumps are not switched off"
+    fi
+fi
+
 if scenario empty-seed; then
     mkdir -p "$W/in-empty"
     : >"$W/in-empty/empty"
