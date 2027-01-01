@@ -20,7 +20,8 @@ All notable changes to **Radon** are documented here. Radon 2 follows
   apart by the blocks they reach.
 - **Binary mode, lost hangs:** once one hang was saved, a loop in code that
   normal inputs run as well was never saved. Hangs are told apart by the same
-  full trace, taken only when the place it hangs in is new.
+  full trace, taken only when the place it hangs in is new. A run that is
+  merely slow no longer hides an endless loop in the same place.
 - **Binary mode, duplicate crashes:** a crash in a PIE was saved again after
   every fork server restart, because its address moved with ASLR.
 

@@ -149,6 +149,7 @@ void rn2_engine_init(rn2_t *f, int argc, char **argv) {
 
     f->virgin = rn2_alloc(f->map_size);
     f->virgin_tmout = rn2_alloc(f->map_size);
+    f->tmout_undo = rn2_alloc(f->map_size);
     f->virgin_crash = rn2_alloc(f->map_size);
     memset(f->virgin, 0xff, f->map_size);
     memset(f->virgin_tmout, 0xff, f->map_size);
@@ -534,7 +535,9 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
 
     if (fault == RN2_FAULT_TMOUT) {
         f->total_tmouts++;
+        uint32_t sites = f->n_crash_sites;
         if (f->binary_mode) {
+            memcpy(f->tmout_undo, f->virgin_tmout, f->map_size);
             if (!binary_hang_is_new(f, buf, len))
                 return 0;
         } else {
@@ -544,7 +547,15 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
                 return 0;
         }
         if (f->hang_timeout_ms > f->timeout_ms) {
+            uint64_t t0 = rn2_now_ms();
             rn2_fault_t again = rn2_target_run(&f->t, buf, len, f->hang_timeout_ms);
+            if (f->binary_mode && again != RN2_FAULT_TMOUT) {
+                /* Only slow. Forget the trace, or an endless loop in the same
+                 * place would pass for this run and never be saved. */
+                memcpy(f->virgin_tmout, f->tmout_undo, f->map_size);
+                f->n_crash_sites = sites;
+                f->hang_trace_ms += rn2_now_ms() - t0;
+            }
             if (again == RN2_FAULT_CRASH) {
                 if (f->binary_mode && f->t.trap)
                     f->t.trap->found_count = 0;

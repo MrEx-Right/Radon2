@@ -621,6 +621,18 @@ for kind in pie static; do
     fi
 done
 
+if scenario binary-hang-after-slow && [ -x "$W/b-sites-pie" ]; then
+    # Slow runs through the same loop must not pass for the endless one.
+    # One target each: which of the two comes first is up to chance.
+    k=
+    for c in e f g h; do
+        seeds "$W/in-hs-$c" ${c}A
+        fuzz hs 5 -B -t 20 -i "$W/in-hs-$c" -- "$W/b-sites-pie"
+        k+=$(kept hangs $c)
+    done
+    [ "$k" = efgh ] && ok || bad "kept hangs of '$k', expected efgh"
+fi
+
 if scenario binary-crash-dedup-aslr && [ -x "$W/b-sites-pie" ]; then
     # Every fork server restart loads the program somewhere else.
     seeds "$W/in-ca" sA kA

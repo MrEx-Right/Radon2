@@ -100,6 +100,7 @@ typedef struct rn2 {
 
     /* ---- coverage state ---- */
     uint8_t *virgin, *virgin_tmout, *virgin_crash;
+    uint8_t *tmout_undo; /* virgin_tmout before a hang that is not confirmed yet */
     uint8_t *var_bytes;
     uint8_t *first_trace;
     rn2_entry_t **top_rated;
