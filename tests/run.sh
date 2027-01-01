@@ -698,6 +698,15 @@ for v in gcc-O0 gcc-O2 static asan clang clang-static clang-asan; do
     fi
 done
 
+if scenario cmplog-fields; then
+    # Both operands come from the input.
+    if cmplog_pair cmpfld -- -O1 -fno-builtin "$SRC/fields.c"; then
+        seeds "$W/in-fld" 'QWERTYUIOPASDFGHJKLZXCVBNMqw'
+        fuzz cmpfld 20 -X -i "$W/in-fld" -c "$W/cmpfld-cmp" -- "$W/cmpfld"
+        has_sig_or 'op_i2s' && ok || bad "equal fields not solved by the input-to-state stage"
+    fi
+fi
+
 if scenario cmplog-shared-lib; then
     d=$W/cmpso
     mkdir -p "$d/a" "$d/b"

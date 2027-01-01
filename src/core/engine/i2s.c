@@ -388,7 +388,11 @@ int rn2_i2s_stage(rn2_t *f, rn2_entry_t *e, const uint8_t *org, uint32_t len) {
     f->stage_cur = 0;
     f->stage_max = RN2_I2S_MAX_EXECS;
 
-    /* Chain the original run's records per site (index + 1, 0 ends). */
+    /* Patches go into the original entry, so the value to write is the one the
+     * original run compared with: when both sides come from the input, the
+     * colorized run saw random bytes on the other side.
+     *
+     * Chain the original run's records per site (index + 1, 0 ends). */
     memset(head_i, 0, RN2_CMP_SITES * sizeof(uint32_t));
     memset(head_r, 0, RN2_CMP_SITES * sizeof(uint32_t));
     for (uint32_t i = 0; i < lo.n_ins; i++) {
@@ -437,10 +441,10 @@ int rn2_i2s_stage(rn2_t *f, rn2_entry_t *e, const uint8_t *org, uint32_t len) {
             uint32_t la = c->la, lb = c->lb;
             if (c->flags & RN2_CMP_SEARCH) /* the haystack's start is enough */
                 la = RN2_MIN(la, lb);
-            if (solve_str(&s, c->a, la, o->a, RN2_MIN(o->la, la), c->b, lb, c->flags, long_a))
+            if (solve_str(&s, c->a, la, o->a, RN2_MIN(o->la, la), o->b, o->lb, c->flags, long_a))
                 goto out;
             if (!(c->flags & RN2_CMP_SEARCH) &&
-                solve_str(&s, c->b, lb, o->b, o->lb, c->a, la, c->flags, long_b))
+                solve_str(&s, c->b, lb, o->b, o->lb, o->a, o->la, c->flags, long_b))
                 goto out;
             if (const_b)
                 learn_token(f, c->b, lb);
@@ -458,11 +462,11 @@ int rn2_i2s_stage(rn2_t *f, rn2_entry_t *e, const uint8_t *org, uint32_t len) {
                 continue;
             s.cur_site = c->site;
             s.placed = 0;
-            if (solve_int(&s, c->b, o->b, c->a, c->size))
+            if (solve_int(&s, c->b, o->b, o->a, c->size))
                 goto out;
             if (!s.placed && (c->flags & RN2_CMP_CONST_A))
                 learn_int(f, c->a, c->size);
-            if (!(c->flags & RN2_CMP_CONST_A) && solve_int(&s, c->a, o->a, c->b, c->size))
+            if (!(c->flags & RN2_CMP_CONST_A) && solve_int(&s, c->a, o->a, o->b, c->size))
                 goto out;
         }
     }

@@ -3,6 +3,13 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+### Fixed
+- **Comparison logging:** checks between two fields of the input (`a == b`,
+  `memcmp(tag1, tag2, n)`) are solved. The value written into the entry came
+  from the colorized run, where the other field held random bytes, so the two
+  sides still differed.
+
 ## [2.1.0] - 2026-12-31
 ### Added
 - **Comparison logging.** `RN2_CMPLOG=1 rn2-cc` makes a second build of the
