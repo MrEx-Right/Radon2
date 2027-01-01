@@ -3,7 +3,7 @@
 All notable changes to **Radon** are documented here. Radon 2 follows
 [Semantic Versioning](https://semver.org).
 
-## [Unreleased]
+## [2.1.1] - 2027-01-02
 ### Fixed
 - **Comparison logging:** checks between two fields of the input (`a == b`,
   `memcmp(tag1, tag2, n)`) are solved. The value written into the entry came
