@@ -589,6 +589,39 @@ if scenario binary-hang && [ -x "$W/b-hang-dyn" ]; then
     [ $RC -eq 0 ] && [ "$(hangs)" -ge 1 ] && ok || bad "hang not recorded"
 fi
 
+for kind in pie static; do
+    flags="-O1 -fpie -pie"
+    [ $kind = static ] && flags="-O1 -static"
+    gcc $flags "$SRC/sites.c" -o "$W/b-sites-$kind" 2>>"$W/b-build.log" || true
+    [ -x "$W/b-sites-$kind" ] || continue
+    # kept <dir> <set>: first bytes of the saved inputs, one per file, in set
+    # (mutation changes the first byte too, so other bugs turn up as well)
+    kept() { for f in "$OUT/main/$1"/id_*; do head -c 1 "$f"; echo; done | sort | tr -cd "$2"; }
+
+    if scenario "binary-$kind-crash-dedup"; then
+        seeds "$W/in-cd" 1A 2A 3A 4A 5A 6A 7A
+        fuzz "cd-$kind" 60 -B -E 30000 -e 77 -i "$W/in-cd" -- "$W/b-sites-$kind"
+        k=$(kept crashes 1-7)
+        [ "$k" = 1234567 ] && ok || bad "kept crashes of '$k', expected 1234567"
+    fi
+    if scenario "binary-$kind-hang-dedup"; then
+        seeds "$W/in-hd" aA bA cA dA
+        fuzz "hd-$kind" 30 -B -t 20 -i "$W/in-hd" -- "$W/b-sites-$kind"
+        k=$(kept hangs a-d)
+        [ "$k" = abcd ] && ok || bad "kept hangs of '$k', expected abcd"
+    fi
+done
+
+if scenario binary-crash-dedup-aslr && [ -x "$W/b-sites-pie" ]; then
+    # Every fork server restart loads the program somewhere else.
+    seeds "$W/in-ca" sA kA
+    fuzz ca 8 -B -i "$W/in-ca" -- "$W/b-sites-pie"
+    r=$(sed -n 's/^fork_server_restarts : //p' "$OUT/main/fuzzer_stats")
+    if [ "${r:-0}" -lt 2 ]; then bad "the fork server was not restarted"
+    elif [ "$(kept crashes s)" != s ]; then bad "kept '$(kept crashes s)' for one bug after $r restarts"
+    else ok; fi
+fi
+
 gcc -O1 -shared -fPIC "$SRC/ctor_env.c" -o "$W/libctor_env.so" 2>>"$W/b-build.log" &&
     gcc -O1 "$SRC/ctor_env_main.c" -Wl,--no-as-needed -L"$W" -lctor_env -Wl,-rpath,"$W" \
         -o "$W/b-ctor-env" 2>>"$W/b-build.log" || true

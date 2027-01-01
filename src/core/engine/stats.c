@@ -65,7 +65,8 @@ void rn2_write_stats(rn2_t *f, int final) {
                 "cmplog_execs      : %llu\n"
                 "i2s_execs         : %llu\n"
                 "i2s_finds         : %llu\n"
-                "auto_tokens       : %u\n",
+                "auto_tokens       : %u\n"
+                "trace_execs       : %llu\n",
                 RN2_VERSION, (unsigned long long)(wall - (time_t)run_s),
                 (unsigned long long)wall, (unsigned long long)run_s, (int)getpid(),
                 f->binary_mode ? "binary" : "source", (unsigned long long)f->queue_cycle,
@@ -79,7 +80,8 @@ void rn2_write_stats(rn2_t *f, int final) {
                 (unsigned long long)(f->last_hang_ms ? (f->last_hang_ms - f->start_ms) / 1000 : 0),
                 f->timeout_ms, (unsigned long long)f->t.restarts,
                 (unsigned long long)f->cmp_execs, (unsigned long long)f->i2s_execs,
-                (unsigned long long)f->i2s_finds, f->auto_tokens);
+                (unsigned long long)f->i2s_finds, f->auto_tokens,
+                (unsigned long long)f->trace_execs);
         fclose(fp);
         rename(tmp, path);
     }

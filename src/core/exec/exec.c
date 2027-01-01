@@ -21,6 +21,7 @@
 
 #define HANDSHAKE_MS_DEFAULT 10000
 #define CTRL_MS 10000
+#define HANG_ABORT_MS 20 /* then SIGKILL */
 #define MAX_FAILED_RESTARTS 32 /* in a row, with no completed run between */
 
 /* Shared memory is marked for removal right after creation; Linux keeps it
@@ -335,6 +336,7 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
     if (t->trap) {
         t->trap->crash_addr = 0;
         t->trap->crash_sig = 0;
+        t->trap->crash_stack = 0;
     }
 
     if (t->tc) {
@@ -370,9 +372,15 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
     int r = read_timeout(t->st_fd, &status, 4, timeout_ms ? (int)timeout_ms : -1);
     if (r == 0) {
         timed_out = 1;
-        kill(pid, SIGKILL);
         t->was_killed = 1;
-        r = read_timeout(t->st_fd, &status, 4, CTRL_MS);
+        if (t->trap) { /* lets the crash handler record where it hangs */
+            kill(pid, SIGABRT);
+            r = read_timeout(t->st_fd, &status, 4, HANG_ABORT_MS);
+        }
+        if (r == 0) {
+            kill(pid, SIGKILL);
+            r = read_timeout(t->st_fd, &status, 4, CTRL_MS);
+        }
     }
     if (r != 4) {
         restart(t);
@@ -384,15 +392,18 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
     t->last_signal = 0;
     t->last_exit = -1;
     t->crash_addr = 0;
+    t->crash_stack = 0;
 
+    if (t->trap) {
+        t->crash_addr = t->trap->crash_addr;
+        t->crash_stack = t->trap->crash_stack;
+    }
     if (timed_out)
         return RN2_FAULT_TMOUT;
     if (WIFSTOPPED(status))
         return RN2_FAULT_NONE;
     if (WIFSIGNALED(status)) {
         t->last_signal = WTERMSIG(status);
-        if (t->trap)
-            t->crash_addr = t->trap->crash_addr;
         return RN2_FAULT_CRASH;
     }
     if (WIFEXITED(status)) {
@@ -401,6 +412,32 @@ rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
             return RN2_FAULT_CRASH;
     }
     return RN2_FAULT_NONE;
+}
+
+void rn2_target_clone_tracer(rn2_target_t *dst, const rn2_target_t *src) {
+    memset(dst, 0, sizeof(*dst));
+    size_t n = 0;
+    while (src->argv[n])
+        n++;
+    dst->argv = rn2_alloc((n + 1) * sizeof(char *));
+    for (size_t i = 0; i < n; i++)
+        dst->argv[i] = rn2_strdup(src->argv[i]);
+    dst->cur_input = src->cur_input;
+    dst->binary_mode = 1;
+    dst->static_bin = src->static_bin;
+    dst->preload = rn2_strdup(src->preload);
+    dst->blob = rn2_strdup(src->blob);
+    dst->map_size = src->map_size;
+    dst->mem_limit_mb = src->mem_limit_mb;
+    dst->crash_exitcode = src->crash_exitcode;
+    dst->debug_child = src->debug_child;
+    dst->trap_flags = src->trap_flags | RN2_TRAP_KEEP;
+    dst->nblocks = src->nblocks;
+    dst->block_addr = src->block_addr;
+    dst->block_orig = src->block_orig;
+    dst->entry_vaddr = src->entry_vaddr;
+    dst->ntext = src->ntext;
+    dst->text = src->text;
 }
 
 void rn2_target_stop(rn2_target_t *t) {

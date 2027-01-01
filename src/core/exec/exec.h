@@ -57,7 +57,8 @@ typedef struct rn2_target {
     uint32_t was_killed;
     int last_signal;     /* signal that killed the last child, 0 if none */
     int last_exit;       /* exit code of the last child, -1 if signalled */
-    uint64_t crash_addr; /* binary mode: faulting rip of last crash */
+    uint64_t crash_addr; /* binary mode: rip of last crash or hang minus the load bias */
+    uint64_t crash_stack; /* binary mode: its stack (rn2_trap_hdr), 0 if unknown */
     uint64_t execs;
     uint64_t restarts;
     uint32_t failed_restarts; /* consecutive, reset by every completed run */
@@ -70,6 +71,11 @@ void rn2_target_start(rn2_target_t *t);
 /* One execution. timeout_ms == 0 uses no timeout (dry runs). */
 rn2_fault_t rn2_target_run(rn2_target_t *t, const uint8_t *data, uint32_t len,
                            uint32_t timeout_ms);
+
+/* Binary mode: set up dst as a second, not yet started instance of src whose
+ * traps stay armed, so every run reports every block it reaches. Shares the
+ * block table and the @@ file with src. */
+void rn2_target_clone_tracer(rn2_target_t *dst, const rn2_target_t *src);
 
 /* Kill the fork server and release shared memory. */
 void rn2_target_stop(rn2_target_t *t);

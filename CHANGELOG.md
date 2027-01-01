@@ -9,6 +9,19 @@ All notable changes to **Radon** are documented here. Radon 2 follows
   `memcmp(tag1, tag2, n)`) are solved. The value written into the entry came
   from the colorized run, where the other field held random bytes, so the two
   sides still differed.
+- **Binary mode, lost crashes:** every `abort()` / `assert()`, every `-e` exit
+  code and every call through NULL counted as one bug, and all but the first
+  were dropped. Crashes without an address in the program's own code are now
+  run once more in a second fork server that keeps all its traps, and told
+  apart by the blocks they reach.
+- **Binary mode, lost hangs:** once one hang was saved, a loop in code that
+  normal inputs run as well was never saved. Hangs are told apart by the same
+  full trace, taken only when the place it hangs in is new.
+- **Binary mode, duplicate crashes:** a crash in a PIE was saved again after
+  every fork server restart, because its address moved with ASLR.
+
+### Added
+- `fuzzer_stats`: `trace_execs`, the runs in that second fork server.
 
 ## [2.1.0] - 2026-12-31
 ### Added

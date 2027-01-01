@@ -33,6 +33,8 @@ static void die_hook(void) {
         rn2_target_stop(&g_engine->t);
         if (g_engine->cmp.argv)
             rn2_target_stop(&g_engine->cmp);
+        if (g_engine->tracer.argv)
+            rn2_target_stop(&g_engine->tracer);
     }
 }
 
@@ -392,16 +394,100 @@ static void dry_run(rn2_t *f) {
 
 /* ------------------------------------------------- interesting inputs -- */
 
-static int crash_site_seen(rn2_t *f, uint64_t key) {
+static int crash_site_known(const rn2_t *f, uint64_t key) {
     for (uint32_t i = 0; i < f->n_crash_sites; i++)
         if (f->crash_sites[i] == key)
             return 1;
+    return 0;
+}
+
+/* Like crash_site_known, and remember the site. */
+static int crash_site_seen(rn2_t *f, uint64_t key) {
+    if (crash_site_known(f, key))
+        return 1;
     if (f->n_crash_sites == f->cap_crash_sites) {
         f->cap_crash_sites = f->cap_crash_sites ? f->cap_crash_sites * 2 : 64;
         f->crash_sites = rn2_realloc(f->crash_sites, f->cap_crash_sites * sizeof(uint64_t));
     }
     f->crash_sites[f->n_crash_sites++] = key;
     return 0;
+}
+
+/* Binary mode: the fuzzing fork server no longer traps on blocks seen before,
+ * so its map says little about a crash or a hang. Run the input once more in
+ * a second server whose traps all stay armed; the trace is in f->tracer.map. */
+static rn2_fault_t trace_run(rn2_t *f, const uint8_t *buf, uint32_t len, uint32_t timeout_ms) {
+    if (!f->tracer.argv) {
+        rn2_target_clone_tracer(&f->tracer, &f->t);
+        rn2_target_start(&f->tracer);
+    }
+    f->trace_execs++;
+    return rn2_target_run(&f->tracer, buf, len, timeout_ms);
+}
+
+static int in_text(const rn2_target_t *t, uint64_t addr) {
+    for (uint32_t i = 0; i < t->ntext; i++)
+        if (addr >= t->text[i].lo && addr < t->text[i].hi)
+            return 1;
+    return 0;
+}
+
+static int binary_crash_is_new(rn2_t *f, const uint8_t *buf, uint32_t len) {
+    uint64_t key = ((uint64_t)f->t.last_signal << 56) ^ f->t.crash_addr;
+    /* A fault in the program's own code names the bug. abort() always dies
+     * inside libc, a call through NULL at 0, and an exit code has no address
+     * at all: tell those apart by the blocks that led there. */
+    if (f->t.last_signal && f->t.last_signal != SIGABRT && in_text(&f->t, f->t.crash_addr))
+        return !crash_site_seen(f, key);
+    /* The very same stack was traced before: nothing new to learn. */
+    uint64_t again = key ^ f->t.crash_stack;
+    if (f->t.crash_stack && crash_site_known(f, again))
+        return 0;
+    if (trace_run(f, buf, len, f->hang_timeout_ms) == RN2_FAULT_CRASH) {
+        if (f->t.crash_stack)
+            crash_site_seen(f, again);
+        return rn2_has_new_bits(f->virgin_crash, f->tracer.map, f->map_size) != 0;
+    }
+    return !crash_site_seen(f, key); /* did not crash again */
+}
+
+/* Start of the block holding addr, 0 if it is not in the program. */
+static uint64_t block_of(const rn2_target_t *t, uint64_t addr) {
+    if (!in_text(t, addr))
+        return 0;
+    uint32_t lo = 0, hi = t->nblocks;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (t->block_addr[mid] <= addr)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo ? t->block_addr[lo - 1] : 0;
+}
+
+static int binary_hang_is_new(rn2_t *f, const uint8_t *buf, uint32_t len) {
+    /* Blocks still armed in the fuzzing server are new for certain. */
+    int nb = rn2_has_new_bits(f->virgin_tmout, f->t.map, f->map_size) != 0;
+    /* Stopped in the same block with the same stack: the same loop. */
+    uint64_t where = block_of(&f->t, f->t.crash_addr) ^ f->t.crash_stack;
+    uint64_t key = (0xffull << 56) ^ where;
+    if (!nb && where && crash_site_known(f, key))
+        return 0;
+    /* A trace costs another timeout: ration them on targets that hang in
+     * ever new places. A loop keeps coming back, so a skipped one is late. */
+    uint64_t t0 = rn2_now_ms();
+    if (!nb && f->hang_traces >= RN2_TRACE_HANGS &&
+        f->hang_trace_ms * RN2_TRACE_HANG_SHARE > t0 - f->start_ms)
+        return 0;
+    rn2_fault_t fault = trace_run(f, buf, len, f->timeout_ms * 2); /* traps take time */
+    f->hang_traces++;
+    f->hang_trace_ms += rn2_now_ms() - t0;
+    if (fault != RN2_FAULT_TMOUT)
+        return nb || !f->unique_hangs;
+    if (where)
+        crash_site_seen(f, key);
+    return rn2_has_new_bits(f->virgin_tmout, f->tracer.map, f->map_size) || nb;
 }
 
 static void add_entry(rn2_t *f, const uint8_t *buf, uint32_t len, const char *op, int nb,
@@ -448,15 +534,15 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
 
     if (fault == RN2_FAULT_TMOUT) {
         f->total_tmouts++;
-        if (!f->binary_mode) {
+        if (f->binary_mode) {
+            if (!binary_hang_is_new(f, buf, len))
+                return 0;
+        } else {
             rn2_classify(map, f->map_size);
             rn2_simplify(map, f->map_size);
+            if (!rn2_has_new_bits(f->virgin_tmout, map, f->map_size))
+                return 0;
         }
-        /* binary mode: the trace still has every armed block it reached,
-         * so the same hang keeps showing the same blocks; dedup on that. */
-        if (!rn2_has_new_bits(f->virgin_tmout, map, f->map_size) &&
-            (!f->binary_mode || f->unique_hangs))
-            return 0;
         if (f->hang_timeout_ms > f->timeout_ms) {
             rn2_fault_t again = rn2_target_run(&f->t, buf, len, f->hang_timeout_ms);
             if (again == RN2_FAULT_CRASH) {
@@ -494,8 +580,7 @@ int rn2_save_if_interesting(rn2_t *f, const uint8_t *buf, uint32_t len, rn2_faul
     crash:
         f->total_crashes++;
         if (f->binary_mode) {
-            uint64_t key = ((uint64_t)f->t.last_signal << 56) ^ f->t.crash_addr;
-            if (crash_site_seen(f, key))
+            if (!binary_crash_is_new(f, buf, len))
                 return 0;
         } else {
             rn2_classify(map, f->map_size);
@@ -638,5 +723,7 @@ void rn2_engine_fini(rn2_t *f) {
     rn2_target_stop(&f->t);
     if (f->cmp.argv)
         rn2_target_stop(&f->cmp);
+    if (f->tracer.argv)
+        rn2_target_stop(&f->tracer);
     rn2_die_hook = NULL;
 }

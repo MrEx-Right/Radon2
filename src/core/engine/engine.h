@@ -30,6 +30,8 @@
 #define RN2_TIMEOUT_MIN_MS 20
 #define RN2_TIMEOUT_MAX_MS 1000
 #define RN2_DRY_TIMEOUT_MS 5000
+#define RN2_TRACE_HANGS 32     /* binary mode: timeouts always traced... */
+#define RN2_TRACE_HANG_SHARE 4 /* ...then at most 1/this of the run time */
 
 typedef enum { RN2_SCHED_FAST = 0, RN2_SCHED_EXPLORE } rn2_sched_t;
 
@@ -92,6 +94,7 @@ typedef struct rn2 {
     rn2_target_t t;
     char *cmp_path;   /* -c: cmplog build of the target, NULL if none */
     rn2_target_t cmp; /* its fork server (argv NULL if none) */
+    rn2_target_t tracer; /* binary mode: all traps armed, started on demand */
     rn2_blocks_t blocks;
     uint32_t map_size;
 
@@ -120,8 +123,10 @@ typedef struct rn2 {
     /* ---- results ---- */
     uint64_t unique_crashes, unique_hangs, total_crashes, total_tmouts;
     uint32_t next_crash_id, next_hang_id;
-    uint64_t *crash_sites; /* binary mode dedup: (sig << 56) ^ rip */
+    uint64_t *crash_sites; /* binary mode dedup: (sig << 56) ^ link-time rip [^ stack];
+                            * hangs: 0xff as the signal, block instead of rip */
     uint32_t n_crash_sites, cap_crash_sites;
+    uint64_t trace_execs, hang_traces, hang_trace_ms;
 
     /* ---- stats ---- */
     uint64_t start_ms, last_path_ms, last_crash_ms, last_hang_ms;

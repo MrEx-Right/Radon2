@@ -27,6 +27,7 @@ static uint64_t bias;
 static uint32_t nblocks;
 
 #define UC_RIP_OFF (40 + 16 * 8) /* ucontext.uc_mcontext.gregs[REG_RIP] */
+#define UC_RSP_OFF (40 + 15 * 8)
 
 static long find_block(uint64_t link_addr) {
     long lo = 0, hi = (long)nblocks - 1;
@@ -87,8 +88,37 @@ static void on_trap(int sig, void *info, void *ucv) {
         found[slot] = (uint32_t)id;
 }
 
+/* Hash every word in the 8 KB above sp that points into the program's text:
+ * the return addresses, and now and then a stale one. Read through the
+ * kernel, so a wild sp or the end of the stack cannot fault in here. */
+static uint64_t stack_hash(uint64_t sp) {
+    uint64_t h = 0, buf[128];
+    uint32_t ntext = hdr->ntext;
+    if (ntext > RN2_TRAP_MAX_TEXT)
+        ntext = RN2_TRAP_MAX_TEXT;
+    for (int k = 0; k < 8; k++, sp += sizeof(buf)) {
+        struct {
+            void *base;
+            size_t len;
+        } to = {buf, sizeof(buf)}, from = {(void *)sp, sizeof(buf)};
+        long r = RN2_SYS(NR_process_vm_readv, rt_getpid(), &to, 1, &from, 1, 0);
+        for (long i = 0; i < r / 8; i++) {
+            uint64_t a = buf[i] - bias;
+            for (uint32_t s = 0; s < ntext; s++)
+                if (a >= hdr->text[s].lo && a < hdr->text[s].hi)
+                    h = (h ^ a) * 0x9e3779b97f4a7c15ull;
+        }
+        if (r != (long)sizeof(buf))
+            break;
+    }
+    return h;
+}
+
+/* Also runs on a hang: rn2 sends SIGABRT when the time is up. */
 static void on_crash(int sig, void *info, void *ucv) {
-    hdr->crash_addr = *(uint64_t *)((char *)ucv + UC_RIP_OFF);
+    /* Link-time address: the load bias changes when the server restarts. */
+    hdr->crash_addr = *(uint64_t *)((char *)ucv + UC_RIP_OFF) - bias;
+    hdr->crash_stack = stack_hash(*(uint64_t *)((char *)ucv + UC_RSP_OFF));
     hdr->crash_sig = (uint32_t)sig;
     set_default(sig);
     /* A hardware fault re-executes on return and now kills with the default

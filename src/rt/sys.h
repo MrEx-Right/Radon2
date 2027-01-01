@@ -36,6 +36,7 @@ enum {
     NR_wait4 = 61,
     NR_kill = 62,
     NR_exit_group = 231,
+    NR_process_vm_readv = 310,
 };
 
 #define RT_SIGTRAP 5

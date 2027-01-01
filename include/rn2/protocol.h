@@ -62,9 +62,11 @@ struct rn2_trap_hdr {
     uint32_t ntext;       /* ranges made writable for traps */
     uint32_t reserved;
     struct rn2_trap_range text[RN2_TRAP_MAX_TEXT];
-    uint64_t crash_addr;  /* faulting rip recorded by the crash handler */
+    uint64_t crash_addr;  /* faulting rip minus the load bias */
     uint32_t crash_sig;
     uint32_t flags;       /* RN2_TRAP_* */
+    uint64_t crash_stack; /* hash of the program's code addresses on the
+                           * crashing stack, 0 if unknown */
 };
 
 /* Keep traps armed in the fork server: every execution reports every block
