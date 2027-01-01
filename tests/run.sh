@@ -615,7 +615,17 @@ for kind in pie static; do
     fi
     if scenario "binary-$kind-hang-dedup"; then
         seeds "$W/in-hd" aA bA cA dA
-        fuzz "hd-$kind" 30 -B -t 20 -i "$W/in-hd" -- "$W/b-sites-$kind"
+        # Hangs are slow, so 30 s may not reach all four: go on until it has,
+        # for 150 s at most. A second copy of one still fails.
+        fuzz "hd-$kind" 150 -B -t 20 -i "$W/in-hd" -- "$W/b-sites-$kind" &
+        OUT=$W/out-hd-$kind LOG=$W/hd-$kind.log
+        sleep 30
+        while kill -0 $! 2>/dev/null; do
+            [ "$(kept hangs a-d | fold -w1 | sort -u | tr -d '\n')" = abcd ] &&
+                pkill -TERM -f -- "rn2 -q -V 150 -o $OUT "
+            sleep 1
+        done
+        wait $!
         k=$(kept hangs a-d)
         [ "$k" = abcd ] && ok || bad "kept hangs of '$k', expected abcd"
     fi
@@ -753,11 +763,17 @@ for v in gcc-O0 gcc-O2 static asan clang clang-static clang-asan; do
 done
 
 if scenario cmplog-fields; then
-    # Both operands come from the input.
+    # Both operands come from the input. Solved within 1,000 runs, by the
+    # input-to-state stage or by havoc on top of it; without the stage's help
+    # it takes thousands, hence several seeds.
     if cmplog_pair cmpfld -- -O1 -fno-builtin "$SRC/fields.c"; then
         seeds "$W/in-fld" 'QWERTYUIOPASDFGHJKLZXCVBNMqw'
-        fuzz cmpfld 20 -X -i "$W/in-fld" -c "$W/cmpfld-cmp" -- "$W/cmpfld"
-        has_sig_or 'op_i2s' && ok || bad "equal fields not solved by the input-to-state stage"
+        n=0
+        for s in 1 2 3 4 5; do
+            fuzz cmpfld 20 -X -E 1500 -s $s -i "$W/in-fld" -c "$W/cmpfld-cmp" -- "$W/cmpfld"
+            [ "$(crashes)" -ge 1 ] && n=$((n + 1))
+        done
+        [ $n -eq 5 ] && ok || bad "equal fields solved in $n of 5 runs"
     fi
 fi
 
